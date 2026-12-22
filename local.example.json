@@ -1,0 +1,13 @@
+{
+  "distro": "Ubuntu",
+  "root": "~/research-hub",
+  "test_root": "~/research-hub-tests",
+  "port": 18327,
+  "t3_port": 18329,
+  "t3_exe": "",
+  "windows_python": "python.exe",
+  "localhost": false,
+  "desktop": false,
+  "budget_mib": 5120,
+  "delivery_budget_mib": 2048
+}

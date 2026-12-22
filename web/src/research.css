@@ -1,0 +1,334 @@
+.yxConversations {
+  margin-bottom: 18px;
+}
+.yxConversations .panelhead {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.yxConversations .note {
+  margin: 12px 20px;
+}
+.yxOpen,
+.yxThreads a {
+  text-decoration: none;
+}
+.yxStart {
+  padding: 14px 20px;
+  color: var(--muted);
+}
+.yxThreads {
+  padding: 14px 18px 18px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 10px;
+  max-height: 292px;
+  overflow: auto;
+}
+.yxThreads a,
+.yxThreads button {
+  display: flex;
+  min-width: 0;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: center;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--accent);
+  text-align: left;
+}
+.yxThreads a:hover,
+.yxThreads button:hover {
+  background: #f3faf7;
+  border-color: #92bfb5;
+}
+.yxThreads span {
+  min-width: 0;
+}
+.yxThreads svg {
+  flex-shrink: 0;
+}
+.yxThreads b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.5;
+  margin-top: 4px;
+}
+.yxThreads small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.yxBar,
+.yxBudget,
+.yxCandidate,
+.yxTabs,
+.yxDecision {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.yxBar {
+  border: 1px solid #c5e3d9;
+  background: linear-gradient(108deg, #eaf7f0, #f8fcfa 76%);
+  padding: 14px 18px;
+  border-radius: 14px;
+  margin: 0 0 18px;
+  flex-wrap: wrap;
+}
+.yxBar b {
+  display: block;
+  color: var(--ink);
+}
+.yxBar small {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+}
+.yxIcon {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  background: white;
+  color: var(--accent);
+  border-radius: 12px;
+  box-shadow: 0 1px 5px #073c3012;
+}
+.yxMeta {
+  margin-right: auto;
+  padding-left: 20px;
+  border-left: 1px solid #c5e3d9;
+}
+.yxLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(296px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.yxLayout > * {
+  min-width: 0;
+}
+.yxTabs,
+.yxDecision {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.yxDecision {
+  width: 100%;
+  padding: 18px 22px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  gap: 12px;
+  background: white;
+}
+.yxDecision:last-child {
+  border-bottom: 0;
+}
+button.yxDecision:hover {
+  background: var(--light);
+}
+.yxDecision > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+.yxDecision h3 {
+  margin: 9px 0 5px;
+  font-size: 15px;
+}
+.yxDecision > span {
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  gap: 4px;
+}
+.yxDecision p {
+  font-size: 12px;
+  margin: 4px 0 0;
+  line-height: 1.7;
+}
+.yxTabs input {
+  padding: 9px 13px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  width: 186px;
+  max-width: 100%;
+  background: white;
+}
+.yxCandidate {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.yxCandidate code {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.yxGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.yxResult,
+.yxBudget {
+  background: #f1f8f5;
+  padding: 20px;
+  border-radius: 14px;
+}
+.yxRing {
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  width: 98px;
+  height: 98px;
+  flex-shrink: 0;
+}
+.yxRing b {
+  width: 82px;
+  height: 82px;
+  background: #f1f8f5;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 21px;
+  letter-spacing: -0.6px;
+}
+.yxBudget {
+  gap: 22px;
+}
+.yxBudget h2 {
+  font-size: 30px;
+  margin: 4px 0;
+}
+.yxBudget em {
+  font-size: 17px;
+  font-weight: 500;
+  font-style: normal;
+  color: var(--muted);
+}
+.yxBudget.isDemo,
+.yxBudget.isDemo b {
+  background: #fff7e8;
+}
+.yxEntry {
+  white-space: nowrap;
+}
+.yxChart {
+  border-radius: 12px;
+  background: linear-gradient(#f2f8f6, #f9fcfb);
+  padding: 16px 18px;
+}
+.yxChart b {
+  color: var(--accent);
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+}
+.yxChart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.yxChart circle {
+  cursor: pointer;
+}
+.yxRows {
+  overflow: auto;
+  max-height: 365px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.yxRows .yxDecision {
+  padding: 12px 15px;
+}
+.yxRows .yxChosen {
+  background: #eaf7f1;
+  border-left: 3px solid var(--accent);
+}
+@media (max-width: 1070px) {
+  .yxLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .yxBar {
+    gap: 12px;
+  }
+  .yxMeta {
+    padding-left: 12px;
+  }
+}
+@media (max-width: 710px) {
+  .yxBar {
+    padding: 12px;
+  }
+  .yxBar .yxMeta {
+    flex: 1 1 100%;
+    padding: 0;
+    border: none;
+  }
+  .yxGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .yxDecision {
+    padding: 14px;
+  }
+  .yxDecision > div {
+    flex-basis: 65%;
+  }
+  .yxBudget {
+    padding: 16px;
+    gap: 14px;
+  }
+  .yxRing {
+    width: 75px;
+    height: 75px;
+  }
+  .yxRing b {
+    width: 64px;
+    height: 64px;
+    font-size: 16px;
+  }
+  .yxBudget h2 {
+    font-size: 23px;
+  }
+  .yxTabs input {
+    width: 100%;
+  }
+  .yxEntry {
+    font-size: 12px;
+    padding: 6px 9px;
+  }
+  .yxEntry svg {
+    display: none;
+  }
+}
+.yxOutput + .yxOutput {
+  border-top: 1px solid var(--line);
+}
+.yxOutput .row, .yxOutput .between {
+  min-width: 0;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.yxOutputPreview {
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  text-align: center;
+  background: var(--light);
+}
+.yxOutputPreview img {
+  display: block;
+  margin: 0 auto 8px;
+  max-height: 40vh;
+  max-width: 100%;
+}
+.yxOutputPreview figcaption {
+  font-size: 12px;
+  color: var(--muted);
+}

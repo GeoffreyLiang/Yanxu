@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>研序 · 科研卡片</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      font:
+        14px/1.65 system-ui,
+        "Microsoft YaHei",
+        sans-serif;
+      color: #173b37;
+      margin: 0;
+      --line: #dce6e4;
+      --muted: #617671;
+      --brand: #067566;
+      --paper: white;
+      --light: #f3f8f7;
+      background: var(--paper);
+    }
+    main {
+      border: 1px solid var(--line);
+      border-radius: 15px;
+      padding: 18px;
+    }
+    header,
+    .row,
+    footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    strong,
+    section {
+      overflow-wrap: anywhere;
+    }
+    header {
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--brand);
+      letter-spacing: 1px;
+    }
+    h2 {
+      font-size: 20px;
+      line-height: 1.45;
+      margin: 12px 0 4px;
+    }
+    p {
+      margin: 4px 0;
+      color: var(--muted);
+    }
+    b {
+      font-weight: 650;
+    }
+    button,
+    input {
+      font: inherit;
+      color: inherit;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 6px 12px;
+    }
+    input {
+      width: 6.5em;
+      max-width: 100%;
+    }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button:hover {
+      border-color: var(--brand);
+    }
+    button:disabled {
+      opacity: 0.45;
+    }
+    button.solid {
+      background: var(--brand);
+      color: var(--paper);
+      border-color: transparent;
+    }
+    footer,
+    .box {
+      margin-top: 16px;
+    }
+    footer {
+      border-top: 1px solid var(--line);
+      padding-top: 12px;
+    }
+    small,
+    #status {
+      color: var(--muted);
+    }
+    .row {
+      margin-top: 6px;
+    }
+    .box {
+      background: var(--light);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .tag {
+      color: var(--brand);
+    }
+    .tick {
+      display: block;
+      cursor: pointer;
+      border-top: 1px solid var(--line);
+      padding: 9px 0;
+    }
+    .tick input {
+      width: 16px;
+      height: 16px;
+      vertical-align: middle;
+      margin-right: 10px;
+      accent-color: var(--brand);
+    }
+    .tick:first-of-type {
+      margin-top: 8px;
+    }
+    progress {
+      height: 7px;
+      width: 100%;
+      accent-color: var(--brand);
+    }
+    #status {
+      font-size: 12px;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid var(--line);
+    }
+    @media (prefers-color-scheme: dark) {
+      body {
+        color: #d8e9e3;
+        --brand: #6de1c1;
+        --paper: #182522;
+        --light: #20332f;
+        --line: #314a44;
+        --muted: #9ab0aa;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <span>◩　研序　/　科研进度</span><button id="refresh">刷新</button>
+    </header>
+    <section id="body">正在读取授权范围内的研究进度…</section>
+    <footer>
+      <span id="status" role="status">在 T3 确认申请</span
+      ><button id="review" class="solid">打开待审中心 ↗</button>
+    </footer>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      root = $("body");
+    const pending = new Map();
+    let counter = 0,
+      reviewUrl;
+    function send(method, params, notify = false) {
+      const id = ++counter;
+      parent.postMessage(
+        { jsonrpc: "2.0", method, params, ...(notify ? {} : { id }) },
+        "*",
+      );
+      if (!notify)
+        return new Promise((ok, bad) => {
+          pending.set(id, { ok, bad });
+          setTimeout(() => {
+            if (pending.delete(id))
+              bad(Error("会话未响应，请恢复 T3 会话后重试。"));
+          }, 15000);
+        });
+    }
+    function setStatus(text) {
+      $("status").textContent = text;
+    }
+    function el(parent, tag, text = "", cls = "") {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      node.className = cls;
+      parent.append(node);
+      return node;
+    }
+    function row(parent, a, b) {
+      const entry = el(parent, "div", "", "row");
+      el(entry, "span", a);
+      el(entry, "b", b, "tag");
+    }
+    function output(result) {
+      const data =
+        result.structuredContent || JSON.parse(result.content[0].text);
+      if (result.isError) throw Error(data.error || "数据暂不可用");
+      return data;
+    }
+    const states = {
+      pending: "待审批",
+      approved: "已批准",
+      rejected: "已驳回",
+      succeeded: "已完成",
+      running: "运行中",
+      failed: "失败",
+      queued: "排队中",
+      cancelled: "已停止",
+      active: "研究中",
+      expired: "已过期",
+    };
+    function render(result) {
+      const s = output(result);
+      if (s.url && /^http:\/\/127\.0\.0\.1:\d+\/workflows$/.test(s.url))
+        reviewUrl = s.url;
+      root.replaceChildren();
+      if (s.unbound || s.message) {
+        el(root, "p", s.message);
+        return;
+      }
+      if (s.manager) {
+        el(root, "h2", s.project.name);
+        el(root, "p", s.project.goal);
+        const box = el(root, "div", "", "box");
+        for (const i of s.project.ideas)
+          row(box, i.name, i.pending.length + " 项待审 · " + i.conclusion);
+        setStatus("总管只读 · 干预须审批");
+        return;
+      }
+      const idea = s.idea;
+      el(root, "h2", idea.name);
+      el(root, "p", idea.goal);
+      const stats = el(root, "div", "", "box");
+      if (idea.status === "draft") {
+        row(stats, "当前状态", "草稿 · 可讨论");
+        el(stats, "small", "可向主 Agent 说“请提交激活申请”。激活与实验分别审批。");
+      }
+      row(
+        stats,
+        "待处理",
+        s.decision.filter((x) => x.status === "pending").length + " 项",
+      );
+      row(
+        stats,
+        "测算额度剩余",
+        s.budget.remaining +
+          " / " +
+          (s.budget.base + s.budget.added) +
+          " GPU 秒",
+      );
+      const bar = el(stats, "progress");
+      bar.max = s.budget.base + s.budget.added;
+      bar.value = s.budget.remaining;
+      for (const v of (s.reconstruction || []).slice(-3).reverse()) {
+        const box = el(root, "div", "", "box");
+        const labels = {
+          waiting: "等待模型写入", ready: "已核验，待采用", cleaning: "核验清单中",
+          current: "已确认可用", cleaned: "旧结果已清理", failed: "重建失败", blocked: "清理已停止", preserved: "已保留",
+        };
+        row(box, v.model + " · " + v.version, labels[v.status] || v.status);
+        el(box, "small", v.dataset + " · " + v.split + " · 登记 " + v.count + " 个文件");
+      }
+      for (const t of s.task.slice(-4).reverse()) {
+        const box = el(root, "div", "", "box");
+        row(box, t.name, states[t.status] || t.status);
+        el(box, "small", t.commit.slice(0, 10) + " · " + t.reason);
+        for (const [k, v] of Object.entries(t.metrics || {}))
+          row(box, k, String(v));
+      }
+      const r = s.round.at(-1);
+      if (r?.candidates?.length) {
+        const box = el(root, "div", "", "box");
+        row(box, r.name, states[r.status] || r.status);
+        el(box, "small", "可调整候选和时限，提交后生成独立的新申请。");
+        const edits = [];
+        const checks = r.candidates.map((cfg, i) => {
+          const line = el(box, "div", "", "row");
+          const label = el(line, "label", "", "tick"),
+            check = el(label, "input");
+          check.type = "checkbox";
+          check.checked =
+            (r.selected || []).includes(i + 1) || r.status === "pending";
+          el(label, "span", "候选 " + (i + 1));
+          const inputs = Object.entries(cfg).map(([k, v]) => {
+            const field = el(line, "label", k + "  ");
+            const input = el(field, "input");
+            input.setAttribute("aria-label", "候选 " + (i + 1) + " " + k);
+            input.value = String(v);
+            return [k, input, v];
+          });
+          if (!inputs.length) el(line, "small", "默认参数");
+          edits.push(() =>
+            Object.fromEntries(
+              inputs.map(([k, input, v]) => {
+                if (
+                  typeof v === "number" &&
+                  (!input.value.trim() || !Number.isFinite(Number(input.value)))
+                )
+                  throw Error("请填写有效数值");
+                return [
+                  k,
+                  typeof v === "number" ? Number(input.value) : input.value,
+                ];
+              }),
+            ),
+          );
+          return check;
+        });
+        const line = el(box, "div", "", "row");
+        function field(title, value) {
+          const wrap = el(line, "label", title + "  "),
+            inpt = el(wrap, "input");
+          inpt.type = "number";
+          inpt.min = 1;
+          inpt.value = value;
+          return inpt;
+        }
+        const single = field("单次秒数", r.timeout),
+          total = field("总秒数", r.seconds_budget);
+        const submit = el(line, "button", "提交新申请");
+        submit.onclick = async () => {
+          const selected = checks.flatMap((x, i) => (x.checked ? [i + 1] : []));
+          if (!selected.length) return setStatus("请至少选择一项");
+          submit.disabled = true;
+          try {
+            output(
+              await send("tools/call", {
+                name: "yanxu_choices",
+                arguments: {
+                  round: r.id,
+                  revision: r.revision,
+                  selected,
+                  configs: selected.map((n) => edits[n - 1]()),
+                  timeout: Number(single.value),
+                  seconds_budget: Number(total.value),
+                  request_id: "mcp-" + crypto.randomUUID(),
+                },
+              }),
+            );
+            setStatus("已提交新申请 · 请在 T3 核对");
+          } catch (e) {
+            submit.disabled = false;
+            setStatus(e.message);
+          }
+        };
+      }
+      for (const d of s.decision.filter((x) => x.status === "pending"))
+        row(root, d.title, "待审批");
+      setStatus("更新于 " + new Date().toLocaleTimeString());
+    }
+    window.addEventListener("message", ({ source, data }) => {
+      if (source !== parent || data?.jsonrpc !== "2.0") return;
+      const cb = pending.get(data.id);
+      if (cb) {
+        pending.delete(data.id);
+        if (data.error) cb.bad(Error(data.error.message));
+        else cb.ok(data.result);
+      }
+      if (data.method === "ui/notifications/tool-result") {
+        try {
+          render(data.params);
+        } catch (e) {
+          setStatus(e.message);
+        }
+      }
+      if (data.method === "ui/resource-teardown")
+        parent.postMessage({ jsonrpc: "2.0", id: data.id, result: {} }, "*");
+    });
+    $("refresh").onclick = async () => {
+      try {
+        render(
+          await send("tools/call", { name: "yanxu_summary", arguments: {} }),
+        );
+      } catch (e) {
+        setStatus(e.message);
+      }
+    };
+    $("review").onclick = async () => {
+      try {
+        if (!reviewUrl) throw Error();
+        await send("ui/open-link", { url: reviewUrl });
+      } catch (e) {
+        setStatus("请在 T3 命令面板选择 Open workflows");
+      }
+    };
+    new ResizeObserver(() =>
+      send(
+        "ui/notifications/size-changed",
+        { height: document.body.scrollHeight },
+        true,
+      ),
+    ).observe(document.body);
+    send("ui/initialize", {
+      appInfo: { name: "yanxu", version: "0.0.2" },
+      appCapabilities: {},
+      protocolVersion: "2026-01-26",
+    })
+      .then(() => send("ui/notifications/initialized", {}, true))
+      .catch((e) => setStatus(e.message));
+  </script>
+</html>

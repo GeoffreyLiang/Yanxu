@@ -1,0 +1,153 @@
+.yxPhoneEntry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dark);
+  font-size: 13px;
+  min-height: 36px;
+  white-space: nowrap;
+}
+.yxPhoneEntry:hover {
+  color: var(--accent);
+}
+.yxPhone {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 15px;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.yxPhoneDevice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--light);
+  padding: 14px;
+  border-radius: 12px;
+}
+.yxPhoneDevice > span:first-child {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  background: var(--soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.yxPhoneDevice > div {
+  flex: 1;
+  min-width: 0;
+}
+.yxPhoneDevice strong {
+  font-size: 16px;
+  color: var(--ink);
+}
+.yxPhone small {
+  display: block;
+  font-size: 12px;
+}
+.yxPhoneGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr;
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.yxPhoneGrid > div {
+  padding-left: 16px;
+  border-left: 1px solid var(--line);
+}
+.yxPhoneGrid > div:first-child {
+  padding-left: 4px;
+  border-left: 0;
+}
+.yxPhoneGrid b {
+  display: block;
+  margin-top: 3px;
+}
+.yxPhoneGuide {
+  padding-left: 22px;
+  margin: 0;
+}
+.yxPhoneGuide li::marker {
+  font-weight: 600;
+  color: var(--accent);
+}
+.yxPhoneGuide li + li {
+  margin-top: 7px;
+}
+.yxPhone .actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.yxPhone .yxPhoneFeedback {
+  color: var(--accent);
+}
+.yxPhoneCheck {
+  padding: 14px;
+  background: var(--light);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.yxPhoneCheck p {
+  margin: 6px 0 12px;
+}
+@media (max-width: 1120px) {
+  .top:has(.yxPhoneEntry) .searchTop {
+    width: auto;
+    background: transparent;
+    border: none;
+    color: var(--body);
+    padding: 0;
+  }
+  .top:has(.yxPhoneEntry) .searchTop :is(span, kbd) {
+    display: none;
+  }
+}
+@media (max-width: 580px) {
+  .top:has(.yxPhoneEntry) {
+    gap: 10px;
+    padding-inline: 12px;
+  }
+  .top:has(.yxPhoneEntry) .trail strong {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .yxPhoneEntry {
+    font-size: 12px;
+  }
+  .yxPhoneEntry svg {
+    display: none;
+  }
+  .yxPhoneGrid {
+    font-size: 12px;
+  }
+  .yxPhoneGrid > div {
+    padding-inline: 6px;
+  }
+  .yxPhoneDevice {
+    gap: 8px;
+    padding: 10px;
+  }
+  .yxPhoneDevice strong {
+    font-size: 14px;
+  }
+  .yxPhone .button {
+    min-height: 41px;
+  }
+}
+@media (max-width: 388px) {
+  .top:has(.yxPhoneEntry) .account {
+    display: none;
+  }
+  .yxPhoneGrid {
+    grid-template-columns: 1fr 1fr;
+    row-gap: 10px;
+  }
+  .yxPhoneGrid > div:last-child {
+    grid-column: 1/-1;
+    border: none;
+  }
+}

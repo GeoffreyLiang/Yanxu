@@ -1,0 +1,22 @@
+{
+  "name": "research-hub-local",
+  "private": true,
+  "version": "0.0.2",
+  "type": "module",
+  "scripts": {
+    "build": "npm run check && node build.mjs",
+    "check": "tsc -p tsconfig.json --pretty false",
+    "format": "prettier --write src build.mjs"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.12",
+    "@types/react-dom": "18.3.1",
+    "playwright-core": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.1.tgz",
+    "prettier": "3.6.2",
+    "typescript": "5.9.3"
+  }
+}
