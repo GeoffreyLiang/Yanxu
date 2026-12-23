@@ -43,6 +43,33 @@ class LocalThreads:
 
 
 class DesktopCases:
+    def test_windows_read_guides_and_summary(self):
+        from server.t3_desktop import GUIDE, WINDOWS_READ, install_read_guides
+
+        self.project(empty=True)
+        idea = self.idea()
+        self.attach_desktop()
+        self.sync.sync()
+        root = self.t3.home.parent
+        custom = root / "workspace/project_custom/AGENTS.md"
+        custom.parent.mkdir(parents=True)
+        custom.write_text("用户自己的项目指令")
+        install_read_guides(self.t3)
+        install_read_guides(self.t3)
+        self.assertIn(WINDOWS_READ, GUIDE)
+        self.assertIn(WINDOWS_READ, (root / ".codex/AGENTS.md").read_text())
+        self.assertEqual(custom.read_text(), "用户自己的项目指令")
+        self.t3.presets = object()
+        with patch("os.path.ismount", side_effect=lambda p: p in ("/mnt/c", "/mnt/e")):
+            self.assertEqual(t3_socket.windows_access(self.h)["windows_read"]["drives"], ["C","E"])
+        for thread in self.work.created.values():
+            summary = t3_socket.execute(self.h, dict(op="summary", key=thread["key"]))
+            self.assertIn("windows_read", summary)
+            self.assertEqual(summary["local_imports"], [])
+        self.assertTrue(idea["id"])
+        self.t3.provider = {"echo": True}
+        self.assertEqual(t3_socket.windows_access(self.h), {})
+
     def attach_desktop(self):
         self.work = LocalThreads()
         site = self.tmp / "desktop/.t3"

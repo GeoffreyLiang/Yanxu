@@ -20,7 +20,7 @@ BASE = Path(__file__).resolve().parent
 def remove_temp(path, parent):
     path = path.resolve(strict=True)
     require(
-        path.parent == parent.resolve(strict=True) and path.name.startswith("accept-run-"),
+        path.parent == parent.resolve(strict=True) and path.name.startswith("yr-"),
         "临时目录边界错误",
     )
 
@@ -72,7 +72,8 @@ def main():
     parser.add_argument("action", choices=["test", "demo", "evidence"])
     parser.add_argument("--test-root", type=Path, required=True)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--budget-mib", type=int, required=True)
+    parser.add_argument("--budget-mib", required=True)
+    parser.add_argument("--reserve-mib", type=int,default=2048)
     parser.add_argument("--delivery", type=Path, help="仅将本次合成演示交付到不存在的新目录")
     args = parser.parse_args()
     test = args.test_root.expanduser().resolve()
@@ -94,17 +95,14 @@ def main():
     test.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not marker.is_file():
         marker.write_text("v1\n")
-    available = (
-        args.budget_mib * (1 << 20)
-        - storage.disk_used(test)
-        - (storage.disk_used(live) if live.is_dir() else 0)
-    )
+    from server.disk_policy import parse_limit,headroom
+    available=headroom(live,test,parse_limit(args.budget_mib),args.reserve_mib<<20)
     require(available >= 96 * (1 << 20), "隔离回归需要至少 96 MiB 的可用预算")
     require(host.cpu_check(BASE / "fixtures/original"), "CPU 隔离检查不通过，不执行任何程序")
     target = args.delivery.expanduser().resolve() if args.delivery else None
     if target:
         require(not target.exists() and target.parent.is_dir(), "验收交付位置须为新目录")
-    work = Path(tempfile.mkdtemp(prefix="accept-run-", dir=test))
+    work = Path(tempfile.mkdtemp(prefix="yr-", dir=test))
     output = work / "evidence"
     result = {}
     try:

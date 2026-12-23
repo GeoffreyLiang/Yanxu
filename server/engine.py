@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, kb, pool
+from . import __version__, kb, pool, autonomy
 from .dispatch import Dispatch, expires
 from .gitstore import ident
 from .ideas import Ideas, field
@@ -49,6 +49,8 @@ READ = {
     "task.status",
 }
 WRITE = {
+    "direction.request",
+    "validation.record",
     "reconstruction.prepare",
     "reconstruction.review",
     "review.request",
@@ -95,6 +97,7 @@ WRITE = {
     "run.report",
 }
 VERSIONED = {
+    "direction.request",
     "reconstruction.review",
     "idea.request_activation",
     "reproduction.set",
@@ -237,7 +240,7 @@ def actor_check(c, action, a):
         require(a.get("category") == "review", "评审仅可追加意见", "SCOPE_DENIED")
 
 
-class Hub(Reconstructions, Reviews, Meter, Ideas, Policies, Rounds, Dispatch, Reports, Library, Works):
+class Hub(autonomy.Validation, Reconstructions, Reviews, Meter, Ideas, Policies, Rounds, Dispatch, Reports, Library, Works):
     role_actions = {
         "agent": [
             "variant.create",
@@ -279,13 +282,17 @@ class Hub(Reconstructions, Reviews, Meter, Ideas, Policies, Rounds, Dispatch, Re
         "review": ["context.get", "variant.diff", "log.get", "memory.add", "task.status"],
     }
 
-    def __init__(self, store, resources, isolated=False):
+    def __init__(self, store, resources, isolated=False, *, autonomous=False):
+        store.autonomous = autonomous
+        self.load = None
         self.store = store
         self.resources = Path(resources)
         self.worker_file = self.resources / "server/worker.py"
         self.models = {}
         self.agent_adapter = None
-        self.gpu_enforced = False
+        self.gpu_enforced = False  # legacy probe adapter stays disabled
+        self.gpu_profile=None
+        self.gpu_reason="GPU 运行环境尚未通过验收"
         self.probe_adapter = None
         self.t3 = None
         self.phone = None
@@ -443,7 +450,7 @@ class Hub(Reconstructions, Reviews, Meter, Ideas, Policies, Rounds, Dispatch, Re
             require(project is None, "不应指定已有项目")
         if action in VERSIONED:
             require(type(a.get("revision")) is int, "缺少预期修订号", "STALE_REVISION")
-        if action == "run.stop" and a.get("scope") != "all":
+        if action == "run.stop" and a.get("scope") not in ("all","pause_all"):
             require(type(a.get("revision")) is int, "停止需核对修订号", "STALE_REVISION")
         method = getattr(self, action.replace(".", "_"))
         if action in READ:
@@ -511,6 +518,10 @@ class Hub(Reconstructions, Reviews, Meter, Ideas, Policies, Rounds, Dispatch, Re
                     )
                     return result
             except Problem as exc:
+                if project and getattr(self.store,"autonomous",False) and exc.code=="SCOPE_DENIED":
+                    with self.store.tx(True) as db:
+                        if db.execute("SELECT 1 FROM projects WHERE id=?",(project,)).fetchone():
+                            Context(self.store,db,project,auth,rid).event("security.denied",project,action=action)
                 if action in SIDE_EFFECTS and exc.code not in (
                     "GIT_ERROR",
                     "OUTCOME_UNKNOWN",
@@ -541,16 +552,28 @@ class Hub(Reconstructions, Reviews, Meter, Ideas, Policies, Rounds, Dispatch, Re
                     }
                 )
             pid = project or (projects[0]["id"] if projects else None)
+            disk=None
+            if getattr(self.store,"autonomous",False):
+                try:
+                    disk=self.store.disk_status()
+                except (Problem,OSError):
+                    disk={"unavailable":True}
             status = {
                 "projects": projects,
                 "cursor": seq,
                 "resources": pool.counts(db),
-                "health": self.health,
+                "health": {**self.health,"gpu_enforced":bool(self.gpu_profile)},
                 "notice": self.service_warning,
                 "project": None,
                 "now": time.time(),
                 "actions": self.role_actions,
                 "version": __version__,
+                "autonomous": getattr(self.store,"autonomous",False),
+                "validation_policy": dict(cpu=80,memory=80,timeout=7200,gpu_hours=8,disk_gb=100,
+                    api_unlimited=True,daily_cost_limit=None,stage_cost_limit=None,
+                    gpu_live=bool(self.gpu_profile),gpu_missing=[] if self.gpu_profile else [self.gpu_reason],
+                    gpu_name=self.gpu_profile["name"] if self.gpu_profile else None,
+                    disk=disk,load=self.load),
                 "mobile": self.phone.public() if self.phone else {"available": False},
                 "t3": {
                     **(self.t3.status() if self.t3 else {"online": False, "reason": "T3 未连接"}),
@@ -567,6 +590,12 @@ class Hub(Reconstructions, Reviews, Meter, Ideas, Policies, Rounds, Dispatch, Re
                 status["t3"]["desktop"] = self.t3.desktop.status(pid)
             status.update(
                 project=p,
+                local_references=[
+                    dict(id=r["id"],idea=r["idea"],mode=r["manifest"]["mode"],
+                         label=r["label"],version=r["version"],bytes=r["bytes"])
+                    for r in c.items("local_import",status="ready")
+                    if r["idea"] and r["manifest"].get("mode") in ("dataset","weights")
+                ],
                 edges=c.edges(),
                 policy=self.policy_get(c, {}),
                 control_until=expires(c),
@@ -597,6 +626,7 @@ class Hub(Reconstructions, Reviews, Meter, Ideas, Policies, Rounds, Dispatch, Re
                 ],
             )
             for k in (
+                "validation","allocation","notice","gpu_job",
                 "reconstruction",
                 "delivery",
                 "probe",
@@ -621,6 +651,14 @@ class Hub(Reconstructions, Reviews, Meter, Ideas, Policies, Rounds, Dispatch, Re
                 rows = []
                 for row in c.items(k):
                     item = public_row(row)
+                    if k == "decision" and item["type"] == "local_import":
+                        imp = c.get(item["subject"], "local_import")
+                        item["import_info"] = {
+                            "status": imp["status"] if item["status"] == "approved" else item["status"],
+                            "reason": imp.get("reason", ""),
+                            "path": imp.get("path", "") if imp["status"] == "ready" else "",
+                            "files": imp["manifest"]["files"] if item["status"] == "pending" else [],
+                        }
                     if k == "reconstruction":
                         item["local"] = local_paths(self.store, self.resources, pid, item["id"])
                     if k == "binding":
@@ -634,8 +672,9 @@ class Hub(Reconstructions, Reviews, Meter, Ideas, Policies, Rounds, Dispatch, Re
                     if k == "work":
                         item["plan"].pop("expected", None)
                     rows.append(item)
-                status[k] = rows if k not in ("message", "memory", "checkpoint") else rows[-100:]
+                status["notifications" if k=="notice" else k] = rows if k not in ("message", "memory", "checkpoint") else rows[-100:]
             for i in status["idea"]:
+                i["cpu_seconds"]=sum(t.get("seconds",0) for t in status["task"] if t["idea"]==i["id"] and t["device"]=="cpu")
                 i["meter"] = account(c, i["id"])
                 if p["fixture"]:
                     i["sim_meter"] = account(c, i["id"], True)

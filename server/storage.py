@@ -16,6 +16,8 @@ from .gitstore import Repo, ident
 from .rules import require, serial
 from .safety import scrub
 
+SPACE_RESERVE = 4 * 1024 * 1024
+
 
 def now():
     return (
@@ -43,11 +45,13 @@ def disk_used(root):
 
 
 class Store:
-    def __init__(self, root, limit, sql, companion=None):
+    def __init__(self, root, limit, sql, companion=None, *, reserve=0):
         from .limits import ADMISSION_DDL
 
         self.root = Path(root).expanduser().resolve()
         self.limit = limit
+        self.reserve=reserve
+        self.host_reading=None
         self.companion = Path(companion).expanduser().resolve() if companion else None
         if self.companion:
             require(
@@ -132,21 +136,22 @@ class Store:
                     con.rollback()
                     raise
 
+    def disk_status(self,used=None):
+        from .disk_policy import host_disk, available
+        if self.reserve and (not self.host_reading or time.monotonic()-self.host_reading[0]>5):
+            self.host_reading=(time.monotonic(),host_disk())
+        host=self.host_reading[1] if self.host_reading else {}
+        if used is None:
+            used=0 if self.limit is None else disk_used(self.root)+(disk_used(self.companion) if self.companion else 0)
+        return available(self.root,self.limit,used,self.reserve,host)
+
     def space(self, needed=0):
-        extra = disk_used(self.companion) if self.companion and self.companion.exists() else 0
-        used = disk_used(self.root) + extra
-        free = os.statvfs(self.root)
-        capacity = min(self.limit - used, free.f_bavail * free.f_frsize)
+        extra=disk_used(self.companion) if self.companion and self.companion.exists() else 0
+        used=disk_used(self.root)+extra
+        stats=self.disk_status(used)
         if needed:
-            require(
-                capacity >= needed + 4 * 1024 * 1024, "空间不足，已停止新建大文件", "DISK_BUDGET"
-            )
-        return {
-            "used": used,
-            "companion": extra,
-            "limit": self.limit,
-            "remaining": max(0, capacity),
-        }
+            require(stats["remaining"]>=needed+SPACE_RESERVE,"空间不足，已停止新建大文件","DISK_BUDGET")
+        return {**stats,"used":used,"companion":extra}
 
     def project_dir(self, project):
         base = self.root / "projects" / ident(project)
@@ -243,7 +248,7 @@ class Context:
     def update(self, obj, **fields):
         require(
             obj["kind"]
-            not in ("memory", "snapshot", "checkpoint", "report", "evidence", "message", "reconstruction_manifest"),
+            not in ("validation_scope","validation","allocation","memory", "snapshot", "checkpoint", "report", "evidence", "message", "reconstruction_manifest"),
             "历史记录只允许追加",
             "SCOPE_DENIED",
         )

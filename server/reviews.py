@@ -4,7 +4,7 @@ import re
 import time
 
 from .ideas import field
-from .meter import account
+from .meter import HOUR, account
 from .rules import require, serial
 from .storage import now
 
@@ -20,6 +20,9 @@ REVIEW_ONLY = {
 }
 ALLOWED_CHANGES = {"guidance", "acceptance", "direction", "paragraphs", "constraints"}
 LABELS = {
+    "continuation":"有限续训",
+    "direction":"研究方向",
+    "local_import": "本地文件导入",
     "reconstruction": "重建验收",
     "idea": "新 Idea",
     "inherit": "来源继承",
@@ -29,6 +32,7 @@ LABELS = {
     "scope": "变更范围",
     "question": "研究问题",
     "credit": "测算追加",
+    "probe_limit": "测算限额",
     "manager": "总管干预",
     "link": "会话关联",
     "batch": "无人值守批次",
@@ -63,12 +67,17 @@ def wake(c, idea, event, target, purpose):
     if not current or current[0]["mode"] != "t3":
         return
     binding = current[0]
+    if getattr(c.store,"autonomous",False) and purpose not in ("diagnose","analyse","decision"):
+        return
+    if c.items("wake",binding=binding["id"],event=event,purpose=purpose):
+        return
     job = c.create(
         "wake",
         dict(
             idea=idea,
             binding=binding["id"],
             status="queued",
+            autonomous=getattr(c.store,"autonomous",False),
             source=target,
             purpose=purpose,
             event=event,
@@ -164,6 +173,10 @@ class Reviews:
         params = a.get("params", {})
         require(isinstance(params, dict), "参数格式无效")
         p = c.project()
+        if getattr(c.store,"autonomous",False) and kind in ("control","notify","batch"):
+            return dict(status="automatic",message="按当前绑定、暂停状态与资源限制自动调度")
+        if kind == "probe_limit":
+            return self.request_probe_limit(c, params)
         if kind == "notify":
             require(
                 self.t3 and not self.t3.provider, "当前环境不需要额外开通", "CAPABILITY_MISSING"
@@ -390,7 +403,16 @@ class Reviews:
 
     def _special_approval(self, c, d):
         k, scope = d["type"], d["details"]
-        if k == "notify":
+        if k=="direction":
+            c.require_human()
+            idea=c.get(d["idea"],"idea",d["subject_rev"])
+            require(idea["status"]=="active","方向已发生变化","STALE_REVISION")
+            c.update(idea,**scope["changes"])
+            for task in c.items("task",idea=idea["id"]):
+                if task.get("autonomous") and task["status"] in ("queued","running","leased"):
+                    self.cancel(c,task,"研究者已变更方向或要求")
+            c.event("direction.changed",idea["id"],decision=d["id"])
+        elif k == "notify":
             b = c.get(d["subject"], "binding", d["subject_rev"])
             require(
                 c.one(
@@ -409,6 +431,8 @@ class Reviews:
                     "decision": d["id"],
                 },
             )
+        elif k == "probe_limit":
+            self.approve_probe_limit(c, d)
         elif k == "credit":
             c.get(d["idea"], "idea", d["subject_rev"])
             require(
@@ -416,7 +440,7 @@ class Reviews:
                 "测算余额已变，请重新核对",
                 "STALE_REVISION",
             )
-            c.create("credit", {**scope, "decision": d["id"]})
+            c.create("credit", {**scope, "seconds": round(scope["hours"] * HOUR), "decision": d["id"]})
         elif k == "manager" or k == "activation":
             self.idea_extend(
                 c,
@@ -426,6 +450,9 @@ class Reviews:
                     **(scope["changes"] if k == "manager" else {"status": "active"}),
                 ),
             )
+        elif k == "local_import":
+            from .local_imports import approve
+            approve(c, d)
         elif k == "link":
             self._link(c, d)
         elif k == "control":
@@ -450,7 +477,7 @@ class Reviews:
             if row["status"] in ("queued", "sent"):
                 other = row.get("run") and row["run"] != c.auth.get("review_run")
                 c.update(row, status="withdraw" if other else "closed", closed=now(), reason="")
-        if d["idea"] and d["type"] not in ("link", "notify", "reconstruction"):
+        if d["idea"] and d["type"] not in ("link", "notify", "reconstruction", "local_import", "probe_limit"):
             wake(c, d["idea"], c.cutoff(), d["id"], "decision")
         if approved and a.get("run_selected") is True:
             require(d["type"] in ROUND_TYPES, "此审批不能直接运行")

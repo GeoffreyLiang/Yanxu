@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import __version__
+
 from .engine import authenticate_agent
 from .pairing import Pairing
 from .reports import markdown
@@ -262,6 +263,16 @@ class Handler(BaseHTTPRequestHandler):
             out = hub.command(auth, body)
             return self.reply({"ok": True, "data": out})
         require(auth["role"] == "human", "仅研究者可访问", "SCOPE_DENIED")
+        if post and path == "/api/t3/presets":
+            require(
+                self.headers.get_all("Sec-Fetch-Site") == ["same-origin"]
+                and self.headers.get("Sec-Fetch-Dest") == "empty"
+                and "Authorization" not in self.headers,
+                "只允许本机看板管理供应商", "SCOPE_DENIED",
+            )
+            presets = getattr(hub.t3, "presets", None)
+            require(presets, "仅正式环境可管理供应商", "CAPABILITY_MISSING")
+            return self.reply(presets.manage(body))
         if not post and path == "/api/reconstruction/image":
             from .reconstruction_files import image_bytes
 

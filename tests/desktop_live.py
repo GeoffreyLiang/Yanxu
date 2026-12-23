@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 
-from server import host, storage
+from server import host
 from server.rules import require
 from server.t3_bridge import T3
 from server.t3_runtime import FOLDER
@@ -160,9 +160,8 @@ def main():
         os.getuid() != 0 and (LAB / ".research-tests").is_file() and not LAB.is_symlink(),
         "未找到普通用户的独立测试区",
     )
-    require(
-        storage.disk_used(Path.home() / "research-hub") + storage.disk_used(LAB) + (900 << 20)
-        < (5120 << 20),
+    from server.disk_policy import test_headroom
+    require(test_headroom()>(900<<20),
         "隔离环境的剩余预算不足",
     )
     with tempfile.TemporaryDirectory(dir=LAB, prefix="v02-desktop-") as tmp:

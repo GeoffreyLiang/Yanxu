@@ -6,7 +6,7 @@ function Control() {
     confirm(
       scope === 'pause' ? '暂停新派发' : scope === 'resume' ? '恢复项目' : '停止当前项目',
       scope === 'pause'
-        ? '已运行任务继续，暂停接收新的执行任务。'
+        ? s.autonomous ? '暂停派发、受管 CPU 执行与新模型唤起。' : '已运行任务继续，暂停接收新的执行任务。'
         : scope === 'resume'
           ? '允许项目重新排队。已取消的任务不会重启。'
           : '停止派发，撤销访问授权并通知本项目的受管进程退出。',
@@ -20,7 +20,7 @@ function Control() {
         {p.paused ? '恢复项目' : '暂停派发'}
       </B>
       {!p.stopped && <Tool icon="stop" title="停止项目" onClick={() => ask('project')} />}
-      {!p.stopped && !batch && (
+      {!s.autonomous && !p.stopped && !batch && (
         <Submit
           tone={on ? 'soft' : 'primary'}
           icon={on ? 'check' : 'play'}
@@ -82,8 +82,8 @@ function InfoGPU() {
           <StatusLine value={s.resources.active + ' / 15'} label="受控 API 在途" good={false} />
           <p>局部计数，全局未知</p>
         </div>
-        <StatusLine value="关闭" label="GPU 自动训练" good={false} />
-        <p>缺少完整设备准入与预算授权</p>
+        <StatusLine value={s.validation_policy?.gpu_live ? "已启用" : "关闭"} label="GPU 自动训练" good={s.validation_policy?.gpu_live} />
+        <p>{s.validation_policy?.gpu_live ? "当前任务结束并释放后切换 Idea" : "未核实受管设备或运行环境"}</p>
       </div>
     </Panel>
   )
@@ -97,7 +97,7 @@ function Home() {
   return (
     <>
       <div className="overline">
-        <span className={'led ' + (!p.paused && (batch || s.control_until > s.now) ? 'ok' : '')} />
+        <span className={'led ' + (!p.paused && (s.autonomous || batch || s.control_until > s.now) ? 'ok' : '')} />
         {p.stopped
           ? '项目已停止'
           : p.paused
@@ -106,7 +106,7 @@ function Home() {
               ? '已授权批次'
               : s.control_until > s.now
                 ? '交互授权中'
-                : '交互模式 · 等待授权'}
+                : s.autonomous ? '方向内自主验证' : '交互模式 · 等待授权'}
         {p.fixture && <Tag tone="amber">合成样例</Tag>}
       </div>
       <Head title={p.name} sub={p.goal}>
@@ -154,6 +154,20 @@ function Home() {
           onClick={() => go('work')}
         />
       </div>
+      {s.autonomous && <Panel title="自主验证" sub="方向和硬性要求由你决定。阶段、核验、重选和修复重跑自动调度。"
+        action={<B onClick={()=>act('run.stop',{scope:'pause_all'},'已暂停所有项目')}>全局暂停</B>}>
+        <div className="padded detailStack">
+          {(s.validation_policy.load?.scopes || []).map(x=><Pair key={x.scope} k={x.scope} v={'CPU '+x.cpu+'%　内存 '+x.memory+'%　·　各限 80%'} />)}
+          {!s.validation_policy.load && <Note>正在等待主机负载采样，暂停新派发</Note>}
+          <Pair k="资源规则" v="CPU 单次最长 2 小时 · 每 Idea 共 8 GPU 小时 · API 费用不限额" />
+          <Pair k="显卡执行" v={s.validation_policy.gpu_live ? s.validation_policy.gpu_name+" · 训练和推理自动排队" : s.validation_policy.gpu_missing.join("、")} />
+          {s.gpu_job.filter(j=>!j.simulated && j.status!=="closed").map(j=>
+            <Pair key={j.id} k={lookup(s.idea,j.idea)} v={j.status==="releasing"?"正在核实显卡释放":"占用 "+j.charged+" 秒 · "+(j.deadline?"最晚 "+date(j.deadline):"准备启动")} />)}
+          {!!s.notifications.length && <h3>通知 · 无需审批</h3>}
+          {[...s.notifications].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,6).map(n=><Pair key={n.id} k={lookup(s.idea,n.idea)||'项目'} v={n.message} />)}
+          <Data title="阶段记录、预算变更与交付" data={[...s.validation,...s.allocation,...s.notifications]} />
+        </div>
+      </Panel>}
       <ResearchBar />
       <DesktopConversations />
       <div className="columns">
@@ -266,7 +280,7 @@ function Home() {
                     onClick={() =>
                       confirm(
                         '准备复现分支',
-                        '从只读原版另建方案。完成准备后仍需提交并批准实验轮次。',
+                        '从只读原版另建方案。完成准备后按当前规则调度实验。',
                         () =>
                           act(
                             'reproduction.set',

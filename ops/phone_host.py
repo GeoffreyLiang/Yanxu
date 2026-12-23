@@ -221,17 +221,41 @@ class Host:
         need(ids["environment"] == self.env_id(), "Windows T3 环境发生改变")
         return ids
 
+    def center_info(self, ids):
+        info = self.cli("thread", "show", ids["thread"])
+        t = info["thread"]
+        need(
+            t.get("threadId") == ids["thread"]
+            and t.get("projectId") == ids["project"]
+            and t.get("providerInstanceId") == PROVIDER
+            and t.get("model") in ("default", "overview")
+            and not t.get("parentThreadId"),
+            "科研中心会话归属异常，未向其他会话发送",
+        )
+        return info
+
     def start_or_update(self, doc, notify):
         ids = self.project()
+        info = self.center_info(ids) if ids.get("thread") else None
+        if info and info["thread"]["archived"]:
+            # 原会话保留在归档内，只在同一项目创建新的本地 ACP 收件会话。
+            need(not ids.get("pending"), "上次创建尚未核实")
+            backup = self.base / "backups" / ("center-" + uuid.uuid4().hex[:12])
+            backup.mkdir(parents=True)
+            shutil.copyfile(self.ids, backup / self.ids.name)
+            need(read(backup / self.ids.name) == ids, "科研中心记录已改变")
+            ids["previous"] = ids.pop("thread")
+            info = None
         write(self.doc, doc)
-        if not notify:
-            return {"stored": True}
-        rows = self.cli("thread", "list", "--project", ids["project"])
+        if info and not notify:
+            return {"stored": True, "ready": True}
         if not ids.get("thread"):
+            rows = self.cli("thread", "list", "--project", ids["project"])
             owned = [
                 r
                 for r in rows
                 if r.get("providerInstanceId") == PROVIDER and r.get("title") == TITLE
+                and not r.get("archived") and r["threadId"] != ids.get("previous")
             ]
             if owned:
                 need(len(owned) == 1 and ids.get("pending"), "存在未核对的同名会话")
@@ -247,8 +271,17 @@ class Host:
                 ids["thread"] = owned[0]["threadId"]
             else:
                 need(
-                    not rows and not ids.get("pending"),
-                    "工作区已有会话或创建结果未知，暂停自动创建",
+                    not ids.get("pending"),
+                    "科研中心创建结果未知，暂停重复创建",
+                )
+                provider = read(self.config)["providerInstances"][PROVIDER]
+                need(
+                    provider["enabled"] and provider["driver"] == "acpRegistry"
+                    and provider["config"]["source"] == "local"
+                    and provider["config"]["commandArgs"] == [
+                        "-I", "-B", "-X", "utf8", str(self.entry), str(self.doc)
+                    ],
+                    "科研中心本地提供方已改变，暂停创建",
                 )
                 ids["pending"] = True
                 ids["expected"] = doc["mark"]
@@ -277,22 +310,16 @@ class Host:
                 need(result.get("status") == "completed", "本地摘要会话未完成")
                 ids.update(thread=result["threadId"], pending=False)
                 write(self.ids, ids)
-        info = self.cli("thread", "show", ids["thread"])
+        info = info or self.center_info(ids)
         t = info["thread"]
         need(
-            t.get("threadId") == ids["thread"]
-            and t.get("projectId") == ids["project"]
-            and t.get("providerInstanceId") == PROVIDER
-            and t.get("model") in ("default", "overview")
-            and not t["archived"]
+            not t["archived"]
             and not t.get("pendingRequestCount")
             and not t.get("activeRunId"),
             "科研中心会话不可用，未向其他会话发送",
         )
-        seen = any(
-            m.get("role") == "assistant" and doc["mark"] in m.get("text", "")
-            for m in info["messages"]
-        )
+        replies = [m for m in info["messages"] if m.get("role") == "assistant"]
+        seen = bool(replies and doc["mark"] in replies[-1].get("text", ""))
         if not seen:
             result = self.cli("thread", "send", ids["thread"], "刷新", "--wait", timeout=25)
             need(

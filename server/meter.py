@@ -5,11 +5,17 @@
 
 import math
 import time
+from decimal import Decimal
 
 from .rules import fingerprint, require
 from .storage import now
 
-ALLOWANCE = 600
+HOUR = 3600
+DEFAULT_HOURS = 1
+
+
+def hours_text(value):
+    return f"{value:.6f}".rstrip("0").rstrip(".")
 
 
 def number(value, name, minimum=0, maximum=10**9, integer=False):
@@ -22,21 +28,55 @@ def number(value, name, minimum=0, maximum=10**9, integer=False):
     return value
 
 
-def account(c, idea, simulated=False):
+def as_seconds(hours, *, allow_zero=False, maximum=1_000_000):
+    """额度按整 GPU 秒核算，截去不足一秒的尾数，不能超过批准的小时数。"""
+    value = number(hours, "GPU 小时", 0, maximum)
+    seconds = int(Decimal(str(value)) * HOUR)
+    require(seconds > 0 or (allow_zero and value == 0), "非零额度至少需要 1/3600 GPU 小时")
+    return seconds
+
+
+def _ledger(c, idea, simulated=False):
     c.get(idea, "idea")
     records = c.items("probe", idea=idea, simulated=simulated)
     extra = sum(x["seconds"] for x in c.items("credit", idea=idea, simulated=simulated))
+    limits = c.items("probe_limit", idea=idea, simulated=simulated)
+    current = limits[-1] if limits else None
+    base = current["total_seconds"] if current else DEFAULT_HOURS * HOUR
+    # 调整的是总额。保留历史追加记录，只叠加上次设限之后新批准的额度。
+    if current:
+        extra -= current["prior_credits"]
     reserved = sum(x["reserved"] for x in records if x["status"] in ("reserved", "unknown"))
     spent = sum(x["charged"] for x in records if x["status"] == "closed")
+    if getattr(c.store,"autonomous",False):
+        jobs=c.items("gpu_job",idea=idea,simulated=simulated)
+        spent+=sum(x["charged"] for x in jobs if not x.get("extension"))
+        reserved+=sum(x["reserved"] for x in jobs if not x.get("extension"))
+        base,extra=8*HOUR,0
     return {
-        "idea": idea,
-        "base": ALLOWANCE,
+        "base": base,
+        "total": base + extra,
         "added": extra,
         "reserved": reserved,
         "used": spent,
-        "remaining": max(0, ALLOWANCE + extra - reserved - spent),
+        "remaining": max(0, base + extra - reserved - spent),
+        "revision": len(limits),
+    }
+
+
+def account(c, idea, simulated=False):
+    ledger = _ledger(c, idea, simulated)
+    revision = ledger.pop("revision")
+    extensions=[x for x in c.items("gpu_job",idea=idea,simulated=simulated) if x.get("extension")]
+    return {
+        "idea": idea,
         "simulated": simulated,
-        "unit": "GPU·s",
+        "unit": "GPU 小时",
+        "revision": revision,
+        "extension_used": sum(x["charged"] for x in extensions)/HOUR,
+        "extension_reserved": sum(x["reserved"] for x in extensions)/HOUR,
+        "default_hours": 8 if getattr(c.store,"autonomous",False) else DEFAULT_HOURS,
+        **{key: value / HOUR for key, value in ledger.items()},
     }
 
 
@@ -48,14 +88,15 @@ def reserve(c, variant, cards, seconds, simulated=False):
     require(i["status"] == "active" and not p["stopped"] and not p["paused"], "项目或想法未激活")
     require(not simulated or p["fixture"], "只能在合成项目演练", "SCOPE_DENIED")
     cards = number(cards, "卡数", 1, 64, True)
-    seconds = number(seconds, "测算时长", 1, 600, True)
+    seconds = number(seconds, "测算时长", 1, 10**12, True)
     size = cards * seconds
-    budget = account(c, i["id"], simulated)
+    budget = _ledger(c, i["id"], simulated)
     require(
         size <= budget["remaining"],
         "测算额度不足，请缩短试跑或申请追加额度",
         "NEEDS_APPROVAL",
-        remaining=budget["remaining"],
+        remaining=budget["remaining"] / HOUR,
+        unit="GPU 小时",
     )
     row = c.create(
         "probe",
@@ -100,6 +141,7 @@ def estimate(measurement):
         epoch_seconds=round(per, 4),
         wall_seconds=math.ceil(duration),
         gpu_seconds=math.ceil(duration * cards),
+        gpu_hours=math.ceil(duration * cards) / HOUR,
         peak_mib=peak,
         steps_per_second=round(steps / seconds, 4),
         partial=steps != total,
@@ -147,7 +189,8 @@ def settle(c, probe, elapsed, outcome, sample=None):
     )
     c.summarize(
         row["idea"],
-        ("演练 · " if row["simulated"] else "") + f"测算消耗 {charge} GPU 秒，{outcome}",
+        ("演练 · " if row["simulated"] else "")
+        + f"测算消耗 {hours_text(charge / HOUR)} GPU 小时，{outcome}",
         "probe",
         seq,
         source=probe,
@@ -175,6 +218,58 @@ def require_measurement(c, ref, variant):
 
 
 class Meter:
+    def request_probe_limit(self, c, params):
+        c.require_human()
+        idea = c.get(params["idea"], "idea")
+        simulated = params.get("simulated", False)
+        require(
+            type(simulated) is bool and (not simulated or c.project()["fixture"]), "账户类型无效"
+        )
+        if getattr(c.store,"autonomous",False):
+            from .autonomy import budget
+            return budget(c,idea["id"],"gpu",params["hours"],"调整验证预估量，不修改累计上限")
+        before = account(c, idea["id"], simulated)
+        require(
+            params.get("before") == before, "额度或用量已变，请刷新后重新设置", "STALE_REVISION"
+        )
+        target = as_seconds(params.get("hours"), allow_zero=True)
+        ledger = _ledger(c, idea["id"], simulated)
+        require(target >= ledger["used"] + ledger["reserved"], "总额度不能低于已用与预占之和")
+        require(target != ledger["total"], "新额度与当前额度相同")
+        scope = dict(idea=idea["id"], simulated=simulated, before=before, hours=target / HOUR)
+        for d in c.items("decision", status="pending", type="probe_limit", idea=idea["id"]):
+            if (
+                d["details"] == scope
+                and d["subject_rev"] == idea["revision"]
+                and d["expires"] > time.time()
+            ):
+                return d
+        return self._decision(
+            c, "probe_limit", idea["id"], "调整测算总额度", scope, idea["id"], idea["revision"]
+        )
+
+    def approve_probe_limit(self, c, d):
+        scope = d["details"]
+        idea = c.get(d["idea"], "idea", d["subject_rev"])
+        sim = scope["simulated"]
+        require(
+            scope["before"] == account(c, idea["id"], sim),
+            "测算余额已变，请重新核对",
+            "STALE_REVISION",
+        )
+        credits = sum(x["seconds"] for x in c.items("credit", idea=idea["id"], simulated=sim))
+        c.create(
+            "probe_limit",
+            dict(
+                idea=idea["id"],
+                simulated=sim,
+                decision=d["id"],
+                total_seconds=round(scope["hours"] * HOUR),
+                prior_credits=credits,
+            ),
+        )
+        c.event("probe.limit_changed", idea["id"], hours=scope["hours"], simulated=sim)
+
     def probe_status(self, c, a):
         simulated = a.get("simulated") is True
         return account(c, a["idea"], simulated)
@@ -204,14 +299,23 @@ class Meter:
 
     def probe_extend(self, c, a):
         idea = c.get(a["idea"], "idea")
-        seconds = number(a["seconds"], "追加 GPU 秒", 1, 86400, True)
+        require(("hours" in a) != ("seconds" in a), "请按 GPU 小时指定追加额度")
+        seconds = (
+            as_seconds(a["hours"], maximum=24)
+            if "hours" in a
+            else number(a["seconds"], "追加额度", 1, 86400, True)
+        )
         simulated = a.get("simulated") is True
         require(not simulated or c.project()["fixture"], "仅限合成项目")
         reason = a.get("reason", "")
         require(isinstance(reason, str) and 1 <= len(reason.strip()) <= 800, "请说明追加原因")
+        if getattr(c.store,"autonomous",False):
+            from .autonomy import budget
+            rows=c.items("allocation",idea=idea["id"],resource="gpu")
+            return budget(c,idea["id"],"gpu",(rows[-1]["amount"] if rows else 2)+seconds/HOUR,reason)
         scope = dict(
             idea=idea["id"],
-            seconds=seconds,
+            hours=seconds / HOUR,
             simulated=simulated,
             before=account(c, idea["id"], simulated),
             reason=reason,

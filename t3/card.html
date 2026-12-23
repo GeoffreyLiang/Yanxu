@@ -147,9 +147,9 @@
       }
     }
   </style>
-  <main>
+  <main hidden>
     <header>
-      <span>◩　研序　/　科研进度</span><button id="refresh">刷新</button>
+      <span>◩　研序　/　科研待审</span><button id="refresh">刷新</button>
     </header>
     <section id="body">正在读取授权范围内的研究进度…</section>
     <footer>
@@ -211,8 +211,10 @@
       active: "研究中",
       expired: "已过期",
     };
-    function render(result) {
+    function render(result, refresh = false) {
       const s = output(result);
+      if (!refresh && !s.reviews?.length) return;
+      document.querySelector("main").hidden = false;
       if (s.url && /^http:\/\/127\.0\.0\.1:\d+\/workflows$/.test(s.url))
         reviewUrl = s.url;
       root.replaceChildren();
@@ -222,6 +224,7 @@
       }
       if (s.manager) {
         el(root, "h2", s.project.name);
+        for (const d of s.reviews || []) row(root, d.title, "待处理");
         el(root, "p", s.project.goal);
         const box = el(root, "div", "", "box");
         for (const i of s.project.ideas)
@@ -235,24 +238,21 @@
       const stats = el(root, "div", "", "box");
       if (idea.status === "draft") {
         row(stats, "当前状态", "草稿 · 可讨论");
-        el(stats, "small", "可向主 Agent 说“请提交激活申请”。激活与实验分别审批。");
+        el(stats, "small", "可向主 Agent 说“请提交激活申请”。激活后按当前策略调度。");
       }
       row(
         stats,
         "待处理",
         s.decision.filter((x) => x.status === "pending").length + " 项",
       );
-      row(
-        stats,
-        "测算额度剩余",
-        s.budget.remaining +
-          " / " +
-          (s.budget.base + s.budget.added) +
-          " GPU 秒",
-      );
+      const factor = s.budget.unit === "GPU·s" ? 3600 : 1;
+      const total = (s.budget.total ?? (s.budget.base + s.budget.added)) / factor;
+      const remaining = s.budget.remaining / factor;
+      const hours = (n) => Number(n.toFixed(6));
+      row(stats, "测算额度剩余", hours(remaining) + " / " + hours(total) + " GPU 小时");
       const bar = el(stats, "progress");
-      bar.max = s.budget.base + s.budget.added;
-      bar.value = s.budget.remaining;
+      bar.max = total || 1;
+      bar.value = remaining;
       for (const v of (s.reconstruction || []).slice(-3).reverse()) {
         const box = el(root, "div", "", "box");
         const labels = {
@@ -269,11 +269,12 @@
         for (const [k, v] of Object.entries(t.metrics || {}))
           row(box, k, String(v));
       }
-      const r = s.round.at(-1);
+      const r = refresh ? s.round.at(-1) :
+        s.round.findLast((r) => s.reviews.some((d) => d.subject === r.id));
       if (r?.candidates?.length) {
         const box = el(root, "div", "", "box");
         row(box, r.name, states[r.status] || r.status);
-        el(box, "small", "可调整候选和时限，提交后生成独立的新申请。");
+        el(box, "small", "可调整候选和时限，按当前策略提交。");
         const edits = [];
         const checks = r.candidates.map((cfg, i) => {
           const line = el(box, "div", "", "row");
@@ -319,7 +320,7 @@
         }
         const single = field("单次秒数", r.timeout),
           total = field("总秒数", r.seconds_budget);
-        const submit = el(line, "button", "提交新申请");
+        const submit = el(line, "button", s.autonomous ? "重选并排队" : "提交新申请");
         submit.onclick = async () => {
           const selected = checks.flatMap((x, i) => (x.checked ? [i + 1] : []));
           if (!selected.length) return setStatus("请至少选择一项");
@@ -339,15 +340,15 @@
                 },
               }),
             );
-            setStatus("已提交新申请 · 请在 T3 核对");
+            setStatus(s.autonomous ? "已提交，请查看调度记录" : "已提交新申请 · 请在 T3 核对");
           } catch (e) {
             submit.disabled = false;
             setStatus(e.message);
           }
         };
       }
-      for (const d of s.decision.filter((x) => x.status === "pending"))
-        row(root, d.title, "待审批");
+      for (const d of s.reviews || s.decision.filter((x) => x.status === "pending"))
+        if (d.subject !== r?.id || !r?.candidates?.length) row(root, d.title, "待审批");
       setStatus("更新于 " + new Date().toLocaleTimeString());
     }
     window.addEventListener("message", ({ source, data }) => {
@@ -372,6 +373,7 @@
       try {
         render(
           await send("tools/call", { name: "yanxu_summary", arguments: {} }),
+          true,
         );
       } catch (e) {
         setStatus(e.message);
@@ -393,7 +395,7 @@
       ),
     ).observe(document.body);
     send("ui/initialize", {
-      appInfo: { name: "yanxu", version: "0.0.2" },
+      appInfo: { name: "yanxu", version: "0.5.1" },
       appCapabilities: {},
       protocolVersion: "2026-01-26",
     })

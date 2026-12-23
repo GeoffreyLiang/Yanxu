@@ -20,6 +20,7 @@ from server import __version__, host
 from server.rules import Problem, require
 from server.t3_runtime import PIN, digest, setup_binary
 from server.storage import Store
+from server.disk_policy import parse_limit,headroom
 
 BASE = Path(__file__).resolve().parents[1]
 NPM = "https://registry.npmjs.org/@openai/codex/-/codex-0.179.0-linux-x64.tgz"
@@ -110,6 +111,8 @@ def prepare(cfg, options):
         )
     require(not root.is_relative_to(lab) and not lab.is_relative_to(root), "数据区和测试区必须分离")
     host.usable(root, BASE)
+    for path in (root/"state/research.sock", lab/"yr-abcdefgh/yt-abcdefgh/data/state/research.sock"):
+        require(len(os.fsencode(path)) < 108,"WSL socket path too long. Choose shorter DataRoot and TestRoot paths.")
     marker = root / "state/.yanxu-install"
     require(not (root / "state").is_symlink() and not marker.is_symlink(), "拒绝链接目录")
     if root.exists() and any(root.iterdir()):
@@ -129,6 +132,10 @@ def prepare(cfg, options):
     cfg["t3_archive"] = str(archive)
     if options.get("python"):
         cfg["windows_python"] = linux_path(options["python"])
+    probe=linux_path(cfg["windows_python"]) if ":" in cfg["windows_python"] else cfg["windows_python"]
+    args=[probe,"-I","-B","-X","utf8",subprocess.check_output(["wslpath","-w",str(BASE/"ops/load_probe.py")],text=True).strip(),cfg["distro"]]
+    stats=json.loads(subprocess.check_output(args,text=True,timeout=10))
+    require(stats.get("disk_free",0)>0,"Windows volume probe failed")
     try:
         running = host.local_call(root, "ping") == "research-hub-v2"
     except OSError:
@@ -142,11 +149,14 @@ def prepare(cfg, options):
     )
     if options["check"] or running:
         return running
-    require(shutil.disk_usage(home).free >= 1500 << 20, "WSL 可用空间不足 1500 MiB")
+    limit=parse_limit(cfg["budget_mib"])
+    reserve=cfg.get("reserve_mib",2048)<<20
+    if not marker.exists():
+        require(headroom(root,lab,limit,reserve)>=1500<<20,"预留后的可用空间不足 1500 MiB")
     tools = lab / "v02-tools"
     require(not tools.is_symlink(), "测试工具目录不能是链接")
     store = Store(
-        root, cfg["budget_mib"] << 20, (BASE / "migrations/001.sql").read_text(), companion=lab
+        root, limit, (BASE / "migrations/001.sql").read_text(), companion=lab, reserve=reserve
     )
     (root / "state/.research-hub").touch(exist_ok=True)
     if not marker.exists():
@@ -213,7 +223,7 @@ def main():
     if path.exists():
         cfg = json.loads(path.read_text(encoding="utf-8-sig"))
         require(
-            cfg.get("installer") == __version__ and cfg.get("distro") == options["distro"],
+            cfg.get("installer") in ("0.0.2", __version__) and cfg.get("distro") == options["distro"],
             "已有不同安装配置，未修改。请核对 local.json",
         )
     else:
@@ -229,7 +239,25 @@ def main():
             localhost=options["localhost"],
             desktop=True,
         )
+    original=path.read_bytes() if path.exists() else None
+    upgrade=cfg.get("installer")=="0.0.2"
     running = prepare(cfg, options)
+    if upgrade and not options["check"]:
+        require(not running,"Stop the existing Yanxu service before upgrading")
+        require(path.read_bytes()==original,"local.json changed during installation")
+        cfg.update(installer=__version__)
+        cfg.setdefault("autonomous",False)
+        cfg.setdefault("gpu_runtime","")
+        cfg.setdefault("reserve_mib",2048)
+        backup=BASE/"before-v0.5.1.local.json"
+        with backup.open("xb") as fp:
+            fp.write(original)
+        (BASE/"outputs").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=BASE/"outputs") as tmp:
+            next_path=Path(tmp)/"local.json"
+            next_path.write_text(json.dumps(cfg,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
+            os.replace(next_path,path)
+        print("Existing local settings retained. Autonomous execution remains opt-in on upgrade.")
     if not options["check"] and not path.exists():
         with path.open("x", encoding="utf8", newline="\n") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)

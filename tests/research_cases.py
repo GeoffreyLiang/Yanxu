@@ -15,6 +15,43 @@ from server.t3_wake import ready, service_events
 
 
 class V02:
+    def test_only_new_pending_reviews_issue_one_card(self):
+        from t3 import mcp
+
+        self.local_setup()
+        manager = self.local_bind(None)
+        self.assertEqual(
+            [t["name"] for t in mcp.TOOLS if "_meta" in t], ["yanxu_review_card"]
+        )
+
+        def call(op, key=None):
+            return t3_socket.execute(self.h, dict(key=key or self.local_key, op=op))
+
+        self.assertNotIn("show_review_card", call("summary"))
+        self.assertEqual(call("review_card"), {"silent": True})
+        for _ in range(2):
+            result = t3_socket.execute(self.h, dict(
+                op="research", key=self.local_key,
+                args=dict(action="question.ask", params=dict(title="相同标题", context="合成测试")),
+            ))
+            self.assertTrue(result["show_review_card"])
+        for _ in range(3):
+            self.assertTrue(call("summary")["show_review_card"])
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda key: call("review_card", key), [self.local_key, manager]))
+        self.assertEqual(sorted(len(r.get("reviews", [])) for r in results), [0, 2])
+        self.assertEqual(len([d for d in self.snap()["decision"] if d["status"] == "pending"]), 2)
+        for key in (self.local_key, manager):
+            self.assertNotIn("show_review_card", call("summary", key))
+            self.assertEqual(call("review_card", key), {"silent": True})
+        self.call("question.ask", dict(title="项目问题", context="合成测试"))
+        self.assertNotIn("show_review_card", call("summary"))
+        self.assertEqual(len(call("review_card", manager)["reviews"]), 1)
+        d = self.call("question.ask", dict(idea=self.i_local["id"], title="过期", context="测试"))
+        with self.tx(True) as c:
+            c.update(c.get(d["id"]), expires=time.time() - 1)
+        self.assertEqual(call("review_card"), {"silent": True})
+
     def group(self):
         self.project()
         i = self.idea()
@@ -31,7 +68,7 @@ class V02:
         def reserve(index):
             try:
                 with self.tx(True) as c:
-                    return meter.reserve(c, vs[index]["id"], 2, 200, True)
+                    return meter.reserve(c, vs[index]["id"], 2, 1000, True)
             except Problem as exc:
                 return exc.code
 
@@ -42,25 +79,105 @@ class V02:
         other = self.idea("独立方向")
         with self.tx(True) as c:
             meter.settle(c, x["id"], 0, "unknown")
-            self.assertEqual(meter.account(c, i["id"], True)["reserved"], 400)
-            self.assertEqual(meter.account(c, i["id"])["remaining"], 600)
-            self.assertEqual(meter.account(c, other["id"], True)["remaining"], 600)
+            self.assertEqual(meter.account(c, i["id"], True)["reserved"], 2000 / 3600)
+            self.assertEqual(meter.account(c, i["id"])["remaining"], 1)
+            self.assertEqual(meter.account(c, other["id"], True)["remaining"], 1)
             meter.settle(c, x["id"], 130.1, "failed")
-            self.assertEqual(meter.account(c, i["id"], True)["remaining"], 339)
+            self.assertEqual(meter.account(c, i["id"], True)["remaining"], 3339 / 3600)
             self.expect("CONFLICT", lambda: meter.settle(c, x["id"], 1, "completed"))
-            z = meter.reserve(c, vs[0]["id"], 1, 339, True)
-            meter.settle(c, z["id"], 339, "timeout")
+            z = meter.reserve(c, vs[0]["id"], 1, 3339, True)
+            meter.settle(c, z["id"], 3339, "timeout")
             self.assertEqual(meter.account(c, i["id"], True)["remaining"], 0)
             self.expect("NEEDS_APPROVAL", lambda: meter.reserve(c, vs[1]["id"], 1, 1, True))
         d = self.call(
-            "probe.extend", dict(idea=i["id"], seconds=120, simulated=True, reason="补足测算")
+            "probe.extend", dict(idea=i["id"], hours=0.25, simulated=True, reason="补足测算")
         )
         self.assertEqual(
             self.call("probe.status", dict(idea=i["id"], simulated=True))["remaining"], 0
         )
         self.dec(d)
         self.assertEqual(
-            self.call("probe.status", dict(idea=i["id"], simulated=True))["remaining"], 120
+            self.call("probe.status", dict(idea=i["id"], simulated=True))["remaining"], 0.25
+        )
+
+    def test_T74_hour_limit_review_and_accounts(self):
+        self.project()
+        i = self.idea()
+        other = self.idea("另一方向")
+        v = self.variant(i)
+
+        def status():
+            return self.call("probe.status", dict(idea=i["id"], simulated=True))
+
+        def change(hours):
+            return self.call(
+                "review.request",
+                dict(
+                    kind="probe_limit",
+                    params=dict(idea=i["id"], hours=hours, simulated=True, before=status()),
+                ),
+            )
+
+        self.assertEqual(status()["unit"], "GPU 小时")
+        self.assertEqual(status()["total"], 1)
+        d = change(1.5)
+        self.assertEqual(change(1.5)["id"], d["id"])
+        self.assertEqual(status()["total"], 1)
+        with self.tx() as c:
+            payload = make_payload(c, d, c.items("delivery", decision=d["id"])[0], self.h)
+            self.assertIn("1.5 GPU 小时", payload["question"])
+        self.dec(d)
+        self.assertEqual(status()["total"], 1.5)
+        with self.tx(True) as c:
+            self.assertEqual(meter.account(c, i["id"])["total"], 1)
+            self.assertEqual(meter.account(c, other["id"], True)["total"], 1)
+            t = meter.reserve(c, v["id"], 2, 2700, True)
+        self.assertEqual(status()["remaining"], 0)
+        self.expect("INVALID", lambda: change(1))
+        with self.tx(True) as c:
+            meter.settle(c, t["id"], 900, "completed")
+        self.assertEqual(status()["used"], 0.5)
+        self.expect("INVALID", lambda: change(0.25))
+        self.dec(change(0.75))
+        self.assertEqual(status()["remaining"], 0.25)
+        self.assertFalse(self.snap()["task"] or self.snap()["wake"])
+        self.assertEqual(self.snap()["idea"][0]["sim_meter"], status())
+
+    def test_T75_hour_limit_stale_and_legacy_credits(self):
+        self.project()
+        i = self.idea()
+        args = dict(idea=i["id"])
+
+        def status():
+            return self.call("probe.status", args)
+
+        def change(hours):
+            return self.call(
+                "review.request",
+                dict(kind="probe_limit", params=dict(**args, hours=hours, before=status())),
+            )
+
+        for invalid in (-1, True, None, "1", 0.000001):
+            self.expect("INVALID", lambda: change(invalid))
+        self.dec(change(0), "reject")
+        self.assertEqual(status()["total"], 1)
+        with self.tx(True) as c:
+            c.create("credit", dict(**args, seconds=1800, simulated=False))
+        self.assertEqual(status()["total"], 1.5)
+        stale = change(2)
+        self.dec(change(0))
+        self.assertEqual(status()["remaining"], 0)
+        self.expect("STALE_REVISION", lambda: self.dec(stale))
+        extra = self.call("probe.extend", dict(**args, hours=0.1, reason="增加测量样本"))
+        self.dec(extra)
+        self.assertEqual(status()["remaining"], 0.1)
+        self.dec(change(1))
+        self.assertEqual(status()["total"], 1)
+        self.dec(self.call("probe.extend", dict(**args, seconds=900, reason="兼容旧客户端")))
+        self.assertEqual(status()["remaining"], 1.25)
+        self.expect(
+            "INVALID",
+            lambda: self.call("probe.extend", dict(**args, seconds=1, hours=1, reason="重复单位")),
         )
 
     def test_T24_measurement_and_no_real_device(self):
@@ -94,7 +211,7 @@ class V02:
         item = self.call("probe.demo", dict(variant=v["id"], revision=v["revision"], sample=a))
         with self.tx() as c:
             self.expect("NEEDS_APPROVAL", lambda: meter.require_measurement(c, item["id"], v))
-        self.assertEqual(self.snap()["idea"][0]["sim_meter"]["used"], 56)
+        self.assertEqual(self.snap()["idea"][0]["sim_meter"]["used"], 56 / 3600)
 
     def test_T25_partial_approval_and_typed_config(self):
         _, _, r, d = self.group()
@@ -402,12 +519,12 @@ class V02:
         i = self.idea()
         v = self.variant(i)
         with self.tx(True) as c:
-            t = meter.reserve(c, v["id"], 2, 300, True)
+            t = meter.reserve(c, v["id"], 2, 1800, True)
             meter.settle(c, t["id"], 0, "unknown")
             self.expect("NEEDS_APPROVAL", lambda: meter.reserve(c, v["id"], 1, 1, True))
-        self.assertEqual(self.snap()["idea"][0]["sim_meter"]["reserved"], 600)
+        self.assertEqual(self.snap()["idea"][0]["sim_meter"]["reserved"], 1)
         with self.tx(True) as c:
-            meter.settle(c, t["id"], 302, "timeout")
+            meter.settle(c, t["id"], 1802, "timeout")
             self.assertEqual(meter.account(c, i["id"], True)["remaining"], 0)
             self.assertEqual(c.get(t["id"])["overrun"], 4)
 

@@ -51,6 +51,7 @@ class T3:
             "online": self.live,
             "reason": self.info,
             "mode": "official-web",
+            "presets": hasattr(self, "presets"),
             "wake": bool(self.provider),
             "provider": "隔离测试" if self.provider else "按主会话授权 · 无人值守关闭",
         }

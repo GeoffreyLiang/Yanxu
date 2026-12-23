@@ -38,6 +38,10 @@ def setup_binary(store, archive):
             "运行文件与已验证版本不一致",
         )
         return exe
+    if archive == ARCHIVE:
+        pinned = Path.home() / "research-hub-tests" / "v02-tools" / archive.name
+        if pinned.is_file() and not pinned.is_symlink() and digest(pinned) == PIN:
+            archive = pinned
     require(
         archive.is_file() and digest(archive) == PIN,
         "需要本机 T3 0.1.17 WSL 运行包。原有安装和个人设置均未被修改。",
@@ -181,13 +185,15 @@ def service(store, resources, port, archive=ARCHIVE, binary=None, test_provider=
                     check.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     check.bind(("127.0.0.1", port))
                 proc = spawn()
+                delay = 1
             except OSError:
                 continue
 
     proc = spawn()
     watcher = threading.Thread(target=supervise, daemon=True)
-    try:
-        deadline = time.monotonic() + 35
+
+    def wait_ready(timeout):
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             require(proc.poll() is None, "专用 T3 启动失败，请确认端口及安装版本")
             try:
@@ -195,10 +201,27 @@ def service(store, resources, port, archive=ARCHIVE, binary=None, test_provider=
                     t.cli("workflow", "questions", timeout=4)
                 t.live = True
                 t.info = "T3 网页已连接"
-                break
+                return
             except (OSError, Offline):
                 time.sleep(0.22)
-        require(t.live, "专用 T3 启动超时，请核对本机环境")
+        raise Problem("CAPABILITY_MISSING", "专用 T3 启动超时，请核对本机环境")
+
+    def reload_provider():
+        # 只重启当前服务持有的 T3 子进程，不停止研序或操作其他 Codex 客户端。
+        old = proc
+        require(not stop.is_set() and old.poll() is None, "T3 正在恢复，请稍后重试")
+        old.terminate()
+        old.wait(timeout=6)
+        deadline = time.monotonic() + 12
+        while proc is old and not stop.wait(0.1) and time.monotonic() < deadline:
+            pass
+        require(proc is not old and not stop.is_set(), "T3 尚未重启")
+        wait_ready(18)
+
+    try:
+        wait_ready(35)
+        if not test_provider:
+            t.reload_provider = reload_provider
         watcher.start()
         yield t
     finally:

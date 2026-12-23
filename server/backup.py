@@ -49,6 +49,7 @@ def snapshot(store, destination, asset_cap=32 << 20):
                     "WHERE kind='decision' AND json_extract(data,'$.type')='link' AND json_extract(data,'$.status')='pending'"
                 )
                 db.execute("UPDATE objects SET data=json_remove(data,'$.lease') WHERE kind='task'")
+                db.execute("UPDATE objects SET data=json_remove(data,'$.local_source') WHERE kind='local_import'")
                 db.commit()
                 db.execute("VACUUM")
                 require(
@@ -213,7 +214,11 @@ def restore(archive, destination, expected_digest, capacity):
         )
         db.execute(
             "UPDATE objects SET data=json_set(data,'$.status','expired') WHERE kind='decision' "
-            "AND json_extract(data,'$.status')='pending' AND json_extract(data,'$.type') IN ('link','control','batch','reconstruction')"
+            "AND json_extract(data,'$.status')='pending' AND json_extract(data,'$.type') IN ('link','control','batch','reconstruction','local_import')"
+        )
+        db.execute(
+            "UPDATE objects SET data=json_set(json_remove(data,'$.local_source'),'$.status','unavailable',"
+            "'$.reason','备份不含导入目录，需重新导入') WHERE kind='local_import'"
         )
         # 新目录中的文件不是获批时的原件。保留清单供核对，不重放旧库的清理意图。
         db.execute(

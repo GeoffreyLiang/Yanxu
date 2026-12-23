@@ -8,6 +8,9 @@
   "windows_python": "python.exe",
   "localhost": false,
   "desktop": false,
-  "budget_mib": 5120,
+  "autonomous": true,
+  "gpu_runtime": "",
+  "budget_mib": "auto",
+  "reserve_mib": 2048,
   "delivery_budget_mib": 2048
 }

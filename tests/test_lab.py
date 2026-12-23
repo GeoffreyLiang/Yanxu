@@ -35,6 +35,8 @@ from tests.research_cases import V02
 from tests.mobile_cases import MobileCases
 from tests.desktop_cases import DesktopCases
 from tests.reconstruction_cases import ReconstructionCases
+from tests.local_import_cases import LocalImportCases
+from tests.validation_cases import ValidationCases
 
 RESOURCES = Path(__file__).resolve().parents[1]
 WORKER = RESOURCES / "server" / "worker.py"
@@ -42,7 +44,15 @@ SCHEMA = (RESOURCES / "migrations" / "001.sql").read_text(encoding="utf8")
 TEST_ROOT = None
 
 
-class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase):
+class Lab(
+    ValidationCases,
+    LocalImportCases,
+    ReconstructionCases,
+    DesktopCases,
+    MobileCases,
+    V02,
+    unittest.TestCase,
+):
     def test_T20_real_service_restart(self):
         """只中断本测试创建、持有 Popen 句柄的隔离服务，执行器与外部进程不受影响。"""
         self.project()
@@ -54,7 +64,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             },
         )
         self.call("control.start")
-        task = self.enqueue(self.plan(v, timeout=10, seconds_budget=10), all=True)["tasks"][0]
+        task = self.enqueue(self.plan(v, timeout=10, seconds_budget=10), all=True)[
+            "tasks"
+        ][0]
         (self.s.root / "state/.research-hub").write_text("v1\n")
         args = [
             "/usr/bin/python3",
@@ -102,8 +114,14 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             self.assertEqual(saved["id"], task["id"])
             self.assertEqual(saved["pre"], first["pre"])
             self.assertEqual(saved["metrics"], {"checks": 1})
-            for topic in ("worker.spawned", "experiment.started", "experiment.finished"):
-                self.assertEqual(len(self.call("trace.search", dict(topic=topic))["items"]), 1)
+            for topic in (
+                "worker.spawned",
+                "experiment.started",
+                "experiment.finished",
+            ):
+                self.assertEqual(
+                    len(self.call("trace.search", dict(topic=topic))["items"]), 1
+                )
         finally:
             if child.poll() is None:
                 child.terminate()
@@ -117,7 +135,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         v2 = self.save(v1, {"newer.py": "print('not selected')"})
         child = self.idea(
             "派生历史版本",
-            parents=[{"idea": original["id"], "variant": v2["id"], "commit": v1["commit"]}],
+            parents=[
+                {"idea": original["id"], "variant": v2["id"], "commit": v1["commit"]}
+            ],
         )
         d = self.snap()["decision"][-1]
         self.dec(
@@ -133,7 +153,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         )
         copy = next(v for v in self.snap()["variant"] if v["idea"] == child["id"])
         self.assertEqual(copy["commit"], v1["commit"])
-        self.assertNotIn("newer.py", self.call("variant.diff", {"id": copy["id"]})["all"])
+        self.assertNotIn(
+            "newer.py", self.call("variant.diff", {"id": copy["id"]})["all"]
+        )
 
     def test_T18_scoped_cpu_registration_and_revocation(self):
         self.project()
@@ -174,7 +196,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         self.project()
         i = self.idea()
         v = self.variant(i, "curve")
-        self.call("session.bind", dict(idea=i["id"], revision=1, thread="temporary-thread"))
+        self.call(
+            "session.bind", dict(idea=i["id"], revision=1, thread="temporary-thread")
+        )
         auth = self.grant(
             i["id"],
             ["question.ask", "session.mail", "experiment.enqueue"],
@@ -182,17 +206,23 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             thread="temporary-thread",
         )
         q = self.call(
-            "question.ask", dict(idea=i["id"], title="口径", context="用哪种范围？"), auth=auth
+            "question.ask",
+            dict(idea=i["id"], title="口径", context="用哪种范围？"),
+            auth=auth,
         )
         self.dec(q, "answer", note="仍用固定十五点")
         response = self.call("session.mail", dict(idea=i["id"]), auth=auth)
         self.assertEqual(response["decisions"][0]["note"], "仍用固定十五点")
         r = self.plan(v)
         self.call(
-            "experiment.enqueue", dict(round=r["id"], revision=r["revision"], all=True), auth=auth
+            "experiment.enqueue",
+            dict(round=r["id"], revision=r["revision"], all=True),
+            auth=auth,
         )
         with self.tx(True) as c:
-            c.db.execute("UPDATE authorities SET expires=0 WHERE actor=?", (auth["actor"],))
+            c.db.execute(
+                "UPDATE authorities SET expires=0 WHERE actor=?", (auth["actor"],)
+            )
         self.call("control.start")
         self.h.tick()
         self.assertEqual(self.snap()["task"][0]["status"], "cancelled")
@@ -201,7 +231,7 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
     def setUp(self):
         if TEST_ROOT is None:
             raise RuntimeError("请通过 accept.py 指定测试目录")
-        self.tmp = Path(tempfile.mkdtemp(prefix="accept-", dir=TEST_ROOT))
+        self.tmp = Path(tempfile.mkdtemp(prefix="yt-", dir=TEST_ROOT))
         self.s = storage.Store(self.tmp / "data", 80 << 20, SCHEMA)
         self.h = engine.Hub(self.s, RESOURCES, True)
         self.h.worker_file = WORKER
@@ -219,9 +249,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             os.chmod(path, 0o700)
             fun(path)
 
-        assert self.tmp.resolve().parent == Path(TEST_ROOT).resolve() and self.tmp.name.startswith(
-            "accept-"
-        )
+        assert self.tmp.resolve().parent == Path(
+            TEST_ROOT
+        ).resolve() and self.tmp.name.startswith("yt-")
         shutil.rmtree(self.tmp, onerror=retry)
 
     def call(self, action, data=None, rid=None, auth=None):
@@ -247,7 +277,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
                 source="@fixture",
                 paper="合成测试，无真实论文",
                 confirmed=True,
-                signature=self.call("import.preview", {"source": "@fixture"})["signature"],
+                signature=self.call("import.preview", {"source": "@fixture"})[
+                    "signature"
+                ],
             )
         p = self.call("demo.prepare" if seed else "project.create", args)
         self.p = p["id"]
@@ -276,7 +308,8 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
 
     def variant(self, i, module=None):
         v = self.call(
-            "variant.create", dict(name=module or "隔离方案", idea=i["id"], revision=i["revision"])
+            "variant.create",
+            dict(name=module or "隔离方案", idea=i["id"], revision=i["revision"]),
         )
         if module:
             v = self.call(
@@ -288,7 +321,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
     def save(self, v, changes):
         return self.call(
             "variant.save",
-            dict(id=v["id"], revision=v["revision"], reason="测试修改", changes=changes),
+            dict(
+                id=v["id"], revision=v["revision"], reason="测试修改", changes=changes
+            ),
         )
 
     def dec(self, d, decision="approve", **more):
@@ -313,7 +348,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             return c.get(r["id"])
 
     def enqueue(self, r, **edits):
-        return self.call("experiment.enqueue", dict(round=r["id"], revision=r["revision"], **edits))
+        return self.call(
+            "experiment.enqueue", dict(round=r["id"], revision=r["revision"], **edits)
+        )
 
     def until(self, predicate, wait=10):
         end = time.monotonic() + wait
@@ -323,22 +360,34 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             if predicate(status):
                 return status
             time.sleep(0.07)
-        self.fail("超时 " + str([(x["status"], x.get("reason")) for x in self.snap()["task"]]))
+        self.fail(
+            "超时 " + str([(x["status"], x.get("reason")) for x in self.snap()["task"]])
+        )
 
     def finish(self):
-        return self.until(lambda s: all(t["status"] in rules.TERMINAL for t in s["task"]))
+        return self.until(
+            lambda s: all(t["status"] in rules.TERMINAL for t in s["task"])
+        )
 
     def integrate(self, w):
         return self.call(
             "work.integrate",
-            dict(id=w["id"], revision=w["revision"], signature=w["signature"], verify=True),
+            dict(
+                id=w["id"],
+                revision=w["revision"],
+                signature=w["signature"],
+                verify=True,
+            ),
         )
 
     def grant(self, idea, actions, role="agent", **more):
         fresh = self.call(
-            "grant.issue", dict(minutes=5, role=role, idea=idea, actions=actions, **more)
+            "grant.issue",
+            dict(minutes=5, role=role, idea=idea, actions=actions, **more),
         )
-        return engine.authenticate_agent(self.s, fresh["access_once"], more.get("thread", ""))
+        return engine.authenticate_agent(
+            self.s, fresh["access_once"], more.get("thread", "")
+        )
 
     def test_T01_origin_and_reproduction(self):
         p = self.project()
@@ -360,8 +409,12 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         self.enqueue(rnd, all=True)
         self.call("control.start")
         final = self.finish()["project"]
-        self.assertEqual((final["original"], final["reproduction"]), (source, "completed"))
-        self.assertEqual(final["replication_result"]["difference_if_comparable"], {"z_mae": 0.0})
+        self.assertEqual(
+            (final["original"], final["reproduction"]), (source, "completed")
+        )
+        self.assertEqual(
+            final["replication_result"]["difference_if_comparable"], {"z_mae": 0.0}
+        )
         self.assertEqual(final["replication_result"]["unmatched"], ["other_benchmark"])
         blank = self.project(empty=True)
         self.assertIsNone(blank["original"])
@@ -378,9 +431,12 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         (tree / "__pycache__").mkdir()
         (tree / "__pycache__/ignore.pyc").write_bytes(b"ignored")
         saved = self.call(
-            "variant.save", dict(id=v["id"], revision=v["revision"], reason="登记本地改动")
+            "variant.save",
+            dict(id=v["id"], revision=v["revision"], reason="登记本地改动"),
         )
-        self.assertEqual(self.call("variant.diff", dict(id=v["id"]))["files"], ["local.py"])
+        self.assertEqual(
+            self.call("variant.diff", dict(id=v["id"]))["files"], ["local.py"]
+        )
         self.save(saved, {"local.py": "# reviewed"})
 
     def test_T02_two_writers(self):
@@ -426,7 +482,8 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             self.expect(
                 "CYCLE",
                 lambda: self.call(
-                    "idea.inherit", dict(id=first["id"], revision=1, parents=[{"idea": par["id"]}])
+                    "idea.inherit",
+                    dict(id=first["id"], revision=1, parents=[{"idea": par["id"]}]),
                 ),
             )
         a, b = self.idea("a"), self.idea("b")
@@ -441,18 +498,30 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
 
         with ThreadPoolExecutor(2) as ex:
             self.assertEqual(
-                sum(ex.map(lambda pair: edge(*pair), [(a["id"], b["id"]), (b["id"], a["id"])])), 1
+                sum(
+                    ex.map(
+                        lambda pair: edge(*pair),
+                        [(a["id"], b["id"]), (b["id"], a["id"])],
+                    )
+                ),
+                1,
             )
         v = self.variant(first, "edge")
         asset = self.call(
             "asset.register",
             dict(
-                name="asset", type="code", variant=v["id"], location="edge.py", commit=v["commit"]
+                name="asset",
+                type="code",
+                variant=v["id"],
+                location="edge.py",
+                commit=v["commit"],
             ),
         )
         self.project(empty=True)
         self.expect("SCOPE_DENIED", lambda: self.idea(parents=[{"idea": first["id"]}]))
-        self.expect("SCOPE_DENIED", lambda: self.call("asset.check", dict(id=asset["id"])))
+        self.expect(
+            "SCOPE_DENIED", lambda: self.call("asset.check", dict(id=asset["id"]))
+        )
         self.assertEqual(self.snap()["edges"], [])
 
     def test_T04_review_and_pinned_scope(self):
@@ -469,7 +538,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
                 sources=[i2["id"]],
             ),
         )
-        links = [dict(idea=v["idea"], variant=v["id"], commit=v["commit"]) for v in (v1, v2)]
+        links = [
+            dict(idea=v["idea"], variant=v["id"], commit=v["commit"]) for v in (v1, v2)
+        ]
         i6 = self.idea("I6", parents=links)
         s = self.snap()
         self.assertFalse(any(x["idea"] == i6["id"] for x in s["variant"]))
@@ -517,7 +588,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         self.assertEqual(len(self.snap()["task"]), 1)
         auth = self.grant(None, ["idea.propose"])
         proposal = self.call(
-            "idea.propose", dict(name="test", goal="test", paragraphs=["line1", "line2"]), auth=auth
+            "idea.propose",
+            dict(name="test", goal="test", paragraphs=["line1", "line2"]),
+            auth=auth,
         )
         self.expect("NEEDS_APPROVAL", lambda: self.variant(proposal))
 
@@ -528,7 +601,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         other = self.variant(i, "edge")
         mem = self.call(
             "memory.add",
-            dict(category="summary", text="对照样本初测", idea=i["id"], sources=[i["id"]]),
+            dict(
+                category="summary", text="对照样本初测", idea=i["id"], sources=[i["id"]]
+            ),
         )
         self.call(
             "idea.extend",
@@ -540,7 +615,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
                 evidence=[mem["id"]],
             ),
         )
-        self.call("question.ask", dict(idea=other["idea"], title="边界项", context="是否保留"))
+        self.call(
+            "question.ask", dict(idea=other["idea"], title="边界项", context="是否保留")
+        )
         r = self.plan(v)
         self.enqueue(r, all=True)
         self.call("control.start")
@@ -567,13 +644,17 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             {x["trigger"] for x in self.snap()["checkpoint"]},
             {"change", "pre_run", "finish", "pre_merge", "post_merge"},
         )
-        self.expect("MISSING_INPUT", lambda: self.plan(s["variant"][0], dataset="absent.json"))
+        self.expect(
+            "MISSING_INPUT", lambda: self.plan(s["variant"][0], dataset="absent.json")
+        )
 
     def test_T08_clean_exports_and_negative(self):
         self.project(True)
         s = self.snap()
         items = [i for w in s["work"] for i in w["plan"]["items"]]
-        all5 = self.call("work.plan", dict(name="all-five", goal="全部五项", items=items))
+        all5 = self.call(
+            "work.plan", dict(name="all-five", goal="全部五项", items=items)
+        )
         for w in s["work"] + [all5]:
             result = self.integrate(w)
             self.assertEqual(result["status"], "runnable", result.get("receipt"))
@@ -588,7 +669,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
                 main = clone / "main.py"
                 src = main.read_text()
                 main.write_text(src.replace("if skip != 'chroma':", "if False:"))
-                ret = subprocess.run(worker.sandbox(clone, ["main.py"], 4), capture_output=True)
+                ret = subprocess.run(
+                    worker.sandbox(clone, ["main.py"], 4), capture_output=True
+                )
                 self.assertEqual(ret.returncode, 0)
                 bad = works.standalone_check(clone)
                 self.assertEqual(bad["status"], "failed")
@@ -596,14 +679,19 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
                 main.write_text(src)
                 self.assertEqual(works.standalone_check(clone)["status"], "runnable")
                 main.write_text(
-                    src.replace("points = chroma.apply(points, strength)", "points = list(points)")
+                    src.replace(
+                        "points = chroma.apply(points, strength)",
+                        "points = list(points)",
+                    )
                 )
                 self.assertEqual(works.standalone_check(clone)["status"], "failed")
 
     def test_T09_missing_dependency(self):
         self.project()
         v = self.variant(self.idea())
-        v = self.save(v, {"m.py": "import required_unselected\n", "omitted.py": "print(1)"})
+        v = self.save(
+            v, {"m.py": "import required_unselected\n", "omitted.py": "print(1)"}
+        )
         item = dict(
             variant=v["id"],
             commit=v["commit"],
@@ -644,7 +732,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
 
         def bind(x):
             try:
-                self.call("session.bind", dict(idea=x["id"], revision=1, thread="demo-thread"))
+                self.call(
+                    "session.bind", dict(idea=x["id"], revision=1, thread="demo-thread")
+                )
                 return True
             except Problem as error:
                 self.assertEqual(error.code, "CONFLICT")
@@ -654,12 +744,16 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             self.assertEqual(sum(ex.map(bind, [i, other])), 1)
         idea = self.snap()["binding"][0]["idea"]
         cap = self.grant(idea, ["session.post", "session.mail"], thread="demo-thread")
-        self.call("session.post", dict(idea=idea, subject="marker", text="test-in"), auth=cap)
+        self.call(
+            "session.post", dict(idea=idea, subject="marker", text="test-in"), auth=cap
+        )
         self.call("session.post", dict(idea=idea, subject="reply", text="test-out"))
         first = self.call("session.mail", {"idea": idea}, auth=cap)
         self.assertEqual([x["seq"] for x in first["items"]], [1, 2])
         self.assertEqual(
-            self.call("session.mail", {"idea": idea, "after": 1}, auth=cap)["items"][0]["text"],
+            self.call("session.mail", {"idea": idea, "after": 1}, auth=cap)["items"][0][
+                "text"
+            ],
             "test-out",
         )
         self.assertFalse(self.snap()["binding"][0]["verified"])
@@ -679,13 +773,19 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             self.assertIn("constraints", answer["L0"])
             if level:
                 self.assertNotIn("L2", answer)
-        self.expect("CONTEXT_BUDGET", lambda: self.call("context.get", dict(base, budget=128)))
+        self.expect(
+            "CONTEXT_BUDGET", lambda: self.call("context.get", dict(base, budget=128))
+        )
         hits = self.call("trace.search", dict(q=marker, limit=4))
         self.assertEqual((len(hits["items"]), hits["remaining"]), (4, 96))
-        mem = self.call("memory.add", dict(idea=i["id"], category="hypothesis", text="旧假设"))
+        mem = self.call(
+            "memory.add", dict(idea=i["id"], category="hypothesis", text="旧假设")
+        )
         self.call(
             "memory.add",
-            dict(idea=i["id"], category="correction", text="已更正", sources=[mem["id"]]),
+            dict(
+                idea=i["id"], category="correction", text="已更正", sources=[mem["id"]]
+            ),
         )
         self.assertTrue(self.call("context.get", base)["L2"][-1]["corrected"])
 
@@ -693,7 +793,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         self.project()
         i = self.idea()
         v = self.variant(i, "curve")
-        self.call("question.ask", dict(idea=i["id"], title="是否采用", context="需要确认方向"))
+        self.call(
+            "question.ask", dict(idea=i["id"], title="是否采用", context="需要确认方向")
+        )
         source = "07_System/Templates/isolated.md"
         note = dict(
             file_path=source,
@@ -706,13 +808,18 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         )
         with patch.object(self.h.knowledge, "excerpt", return_value=note):
             ref = self.call(
-                "reference.add", dict(idea=i["id"], source=source, checksum=note["checksum"])
+                "reference.add",
+                dict(idea=i["id"], source=source, checksum=note["checksum"]),
             )
         self.assertNotIn("content", ref)
         for failure in (PermissionError(), ConnectionError()):
             with patch.object(self.h.knowledge, "excerpt", side_effect=failure):
-                self.assertIn("未刷新", self.call("reference.read", dict(id=ref["id"]))["state"])
-                self.assertEqual(self.snap()["reference"][0]["checksum"], note["checksum"])
+                self.assertIn(
+                    "未刷新", self.call("reference.read", dict(id=ref["id"]))["state"]
+                )
+                self.assertEqual(
+                    self.snap()["reference"][0]["checksum"], note["checksum"]
+                )
         handoff = self.call("handoff", dict(idea=i["id"]))
         self.assertEqual(handoff["workspace"][0]["commit"], v["commit"])
         self.assertEqual(handoff["decisions"][0]["status"], "pending")
@@ -728,8 +835,13 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             k: dict(model="synthetic-a", effort="low", direct=d, spawn=d > 0)
             for k, d in zip(capacity.LEVELS, (direct, 2, 0))
         }
-        a = dict(scope="global", revision=0, changes=dict(roles=roles, descendants=limit))
-        self.call("policy.patch", dict(a, signature=self.call("policy.preview", a)["signature"]))
+        a = dict(
+            scope="global", revision=0, changes=dict(roles=roles, descendants=limit)
+        )
+        self.call(
+            "policy.patch",
+            dict(a, signature=self.call("policy.preview", a)["signature"]),
+        )
         self.task = task["id"]
         return self.spawn()
 
@@ -744,7 +856,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
 
     def close_role(self, run):
         with self.tx(True) as c:
-            self.h.agent_adapter.close(c, run["id"], run["lease"], {"summary": "synthetic"})
+            self.h.agent_adapter.close(
+                c, run["id"], run["lease"], {"summary": "synthetic"}
+            )
 
     def test_T13_simulated_role_limits(self):
         main = self.prepare_roles()
@@ -800,10 +914,14 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             scope="global",
             revision=1,
             changes=dict(
-                descendants=4, roles={"child": {"model": "synthetic-b", "effort": "high"}}
+                descendants=4,
+                roles={"child": {"model": "synthetic-b", "effort": "high"}},
             ),
         )
-        self.call("policy.patch", {**a, "signature": self.call("policy.preview", a)["signature"]})
+        self.call(
+            "policy.patch",
+            {**a, "signature": self.call("policy.preview", a)["signature"]},
+        )
         self.expect("STALE_REVISION", lambda: self.call("policy.preview", a))
         self.assertEqual(sum(r["status"] == "running" for r in self.snap()["run"]), 9)
         for x in children[:4]:
@@ -814,18 +932,29 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         with self.tx(True) as c:
             policy = policies.effective(c)[-1]["effective"]
             a = self.h.agent_adapter
-            self.assertEqual(a.request(c, new["id"], new["lease"], policy)["state"], "active")
+            self.assertEqual(
+                a.request(c, new["id"], new["lease"], policy)["state"], "active"
+            )
             a.finish_request(
-                c, new["id"], new["lease"], dict(model="synthetic-a", effort="low"), True
+                c,
+                new["id"],
+                new["lease"],
+                dict(model="synthetic-a", effort="low"),
+                True,
             )
             self.assertEqual(c.get(new["id"])["status"], "failed")
             bad = children[-1]
             policy["roles"]["child"]["model"] = "unavailable"
-            self.expect("CAPABILITY_MISSING", lambda: a.request(c, bad["id"], bad["lease"], policy))
+            self.expect(
+                "CAPABILITY_MISSING",
+                lambda: a.request(c, bad["id"], bad["lease"], policy),
+            )
 
     def test_T16_simulated_device_budget(self):
         self.project()
-        policy = dict(capacity.defaults(), max_memory_mib=2000, max_gpu_hours=0.1, backfill=True)
+        policy = dict(
+            capacity.defaults(), max_memory_mib=2000, max_gpu_hours=0.1, backfill=True
+        )
         job = dict(
             id="b",
             approved=True,
@@ -843,7 +972,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             dict(job, id="d", hours=None),
             job,
         ]
-        self.assertEqual(capacity.choose_gpu(queue, 4000, 0.12, policy, time.time())["id"], "b")
+        self.assertEqual(
+            capacity.choose_gpu(queue, 4000, 0.12, policy, time.time())["id"], "b"
+        )
 
         def book(device):
             with self.tx(True) as c:
@@ -859,11 +990,15 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         self.assertEqual(keys.count("QUOTA_BUSY"), 1)
         key = next(k for k in keys if k != "QUOTA_BUSY")
         with self.tx(True) as c:
-            self.assertEqual(limits.settle_gpu(c, "mock0", "batch", key, False), "unknown")
+            self.assertEqual(
+                limits.settle_gpu(c, "mock0", "batch", key, False), "unknown"
+            )
         self.assertEqual(book("mock0"), "QUOTA_BUSY")
         self.assertEqual(book("mock1"), "NEEDS_APPROVAL")
         with self.tx(True) as c:
-            self.assertEqual(limits.settle_gpu(c, "mock0", "batch", key, True, 0.1), "closed")
+            self.assertEqual(
+                limits.settle_gpu(c, "mock0", "batch", key, True, 0.1), "closed"
+            )
         self.assertFalse(self.h.gpu_enforced)
 
     def test_T17_retry_and_stop(self):
@@ -876,11 +1011,16 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         task = self.enqueue(r, config={"strength": 1.0})
         fail = self.finish()["task"][0]
         self.assertEqual((fail["status"], fail["failure"]), ("failed", "crash"))
-        repaired = self.save(broken, {"main.py": 'print(\'{"metrics":{"score":0.01}}\')\n'})
+        repaired = self.save(
+            broken, {"main.py": 'print(\'{"metrics":{"score":0.01}}\')\n'}
+        )
         self.expect(
             "NEEDS_APPROVAL",
             lambda: self.enqueue(
-                r, config={"strength": 1.0}, previous=task["id"], repair=repaired["commit"]
+                r,
+                config={"strength": 1.0},
+                previous=task["id"],
+                repair=repaired["commit"],
             ),
         )
         retry = self.plan(repaired, retry_of=task["id"])
@@ -891,7 +1031,10 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         self.expect(
             "NEEDS_APPROVAL",
             lambda: self.enqueue(
-                r, config={"strength": 1.0}, previous=other["id"], repair=repaired["commit"]
+                r,
+                config={"strength": 1.0},
+                previous=other["id"],
+                repair=repaired["commit"],
             ),
         )
         self.expect("NEEDS_APPROVAL", lambda: self.enqueue(r, config={"strength": 2.0}))
@@ -914,25 +1057,35 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         v = self.variant(i, "curve")
         cap = self.grant(i["id"], ["question.ask", "context.get"])
         q = self.call(
-            "question.ask", dict(idea=i["id"], title="测试问题", context="测试背景"), auth=cap
+            "question.ask",
+            dict(idea=i["id"], title="测试问题", context="测试背景"),
+            auth=cap,
         )
         self.expect("SCOPE_DENIED", lambda: self.dec(q, "approve"))
         self.dec(q, "answer", note="仅答复")
         self.call("round.propose", demo.fixture_round(v))
         d = self.snap()["decision"][-1]
-        data = dict(id=d["id"], signature=d["signature"], revision=1, decision="approve")
+        data = dict(
+            id=d["id"], signature=d["signature"], revision=1, decision="approve"
+        )
         self.expect("SCOPE_DENIED", lambda: self.call("decision.apply", data, auth=cap))
         self.expect(
-            "SCOPE_DENIED", lambda: self.call("decision.apply", dict(data, decision="answer"))
+            "SCOPE_DENIED",
+            lambda: self.call("decision.apply", dict(data, decision="answer")),
         )
         once = self.call("decision.apply", data, "signed-decision")
         self.assertEqual(once, self.call("decision.apply", data, "signed-decision"))
         self.expect(
             "CONFLICT",
-            lambda: self.call("decision.apply", dict(data, decision="reject"), "signed-decision"),
+            lambda: self.call(
+                "decision.apply", dict(data, decision="reject"), "signed-decision"
+            ),
         )
         self.call("grant.revoke", dict(target_actor=cap["actor"]))
-        self.expect("AUTH_REQUIRED", lambda: self.call("context.get", dict(idea=i["id"]), auth=cap))
+        self.expect(
+            "AUTH_REQUIRED",
+            lambda: self.call("context.get", dict(idea=i["id"]), auth=cap),
+        )
         r = self.snap()["round"][0]
         self.enqueue(r, config={"strength": 1.0})
         self.call("round.revoke", dict(id=r["id"], revision=r["revision"]))
@@ -963,7 +1116,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             retries=0,
         )
         scope = self.call("batch.preview", args)
-        self.call("batch.start", dict(args, signature=scope["signature"], confirmed=True))
+        self.call(
+            "batch.start", dict(args, signature=scope["signature"], confirmed=True)
+        )
         out = self.finish()
         self.assertEqual(out["task"][-1]["status"], "succeeded")
         self.assertEqual(out["batch"][0]["status"], "ended")
@@ -973,7 +1128,8 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         r3 = self.plan(changed)
         t3 = self.enqueue(r3, all=True)["tasks"][0]
         self.expect(
-            "CAPABILITY_MISSING", lambda: self.call("batch.preview", dict(args, tasks=[t3["id"]]))
+            "CAPABILITY_MISSING",
+            lambda: self.call("batch.preview", dict(args, tasks=[t3["id"]])),
         )
 
     def test_T20_reconcile_before_and_after_start(self):
@@ -981,7 +1137,10 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         i = self.idea()
         v = self.variant(i)
         v = self.save(
-            v, {"main.py": 'import time\ntime.sleep(.30)\nprint(\'{"metrics":{"count":1}}\')\n'}
+            v,
+            {
+                "main.py": 'import time\ntime.sleep(.30)\nprint(\'{"metrics":{"count":1}}\')\n'
+            },
         )
         self.call("control.start")
         r = self.plan(v)
@@ -990,7 +1149,8 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         self.until(lambda s: s["task"][0]["status"] == "running")
         processes = self.h.processes
         independent = subprocess.Popen(
-            ["/usr/bin/python3", "-B", "-c", "import time;time.sleep(2)"], start_new_session=True
+            ["/usr/bin/python3", "-B", "-c", "import time;time.sleep(2)"],
+            start_new_session=True,
         )
         try:
             self.h = engine.Hub(self.s, RESOURCES, True)
@@ -1000,14 +1160,22 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             self.assertEqual(self.finish()["task"][0]["metrics"], {"count": 1})
             self.assertIsNone(independent.poll())
             self.assertEqual(
-                self.call("trace.search", dict(topic="worker.spawned"))["items"].__len__(), 1
+                self.call("trace.search", dict(topic="worker.spawned"))[
+                    "items"
+                ].__len__(),
+                1,
             )
             self.assertEqual(len(self.h.processes), 0)
             third = self.plan(v)
             tid = self.enqueue(third, all=True)["tasks"][0]["id"]
             with self.tx(True) as c:
                 t = c.get(tid)
-                c.update(t, status="leased", lease="synthetic-unknown", leased=time.time() - 10)
+                c.update(
+                    t,
+                    status="leased",
+                    lease="synthetic-unknown",
+                    leased=time.time() - 10,
+                )
             self.h.tick()
             self.assertEqual(self.snap()["task"][-1]["status"], "unknown")
             self.assertIsNone(independent.poll())
@@ -1023,13 +1191,18 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         self.expect(
             "SCOPE_DENIED",
             lambda: self.h.command(
-                self.user, {"action": "project.summary", "project": self.p, "actor": "root"}
+                self.user,
+                {"action": "project.summary", "project": self.p, "actor": "root"},
             ),
         )
         with self.assertRaises(ValueError):
             self.save(v, {"../main.py": "print(1)"})
-        self.expect("UNSAFE_FILE", lambda: self.save(v, {"secrets.env": "password=demo-marker"}))
-        self.assertNotIn("demo-marker", safety.scrub("Authorization: Bearer demo-marker"))
+        self.expect(
+            "UNSAFE_FILE", lambda: self.save(v, {"secrets.env": "password=demo-marker"})
+        )
+        self.assertNotIn(
+            "demo-marker", safety.scrub("Authorization: Bearer demo-marker")
+        )
         self.assertNotIn("private", safety.scrub("https://internal.invalid/private"))
         self.call(
             "asset.register",
@@ -1049,7 +1222,8 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
                 safety.contained(path, "cross/main.py")
             (path / "cross").unlink()
         self.call(
-            "asset.register", dict(name="referenced blob", type="data", location="external.bin")
+            "asset.register",
+            dict(name="referenced blob", type="data", location="external.bin"),
         )
         self.integrate(s["work"][0])
         self.call("report.save")
@@ -1057,7 +1231,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         snap = backup.snapshot(self.s, archive, 100)
         s2 = self.snap()
         dest = self.tmp / "restored"
-        self.expect("INVALID", lambda: backup.restore(archive, dest, "0" * 64, 80 << 20))
+        self.expect(
+            "INVALID", lambda: backup.restore(archive, dest, "0" * 64, 80 << 20)
+        )
         data = backup.restore(archive, dest, snap["sha256"], 80 << 20)
         self.assertTrue(data["paused"])
         self.assertEqual(len(data["external"]), 1)
@@ -1092,14 +1268,23 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         self.assertNotEqual(v1["path"], v2["path"])
         agent = self.grant(idea["id"], ["question.ask", "context.get"])
         self.call(
-            "question.ask", dict(idea=idea["id"], title="选择", context="如何评价"), auth=agent
+            "question.ask",
+            dict(idea=idea["id"], title="选择", context="如何评价"),
+            auth=agent,
         )
-        manager = self.grant(idea["id"], ["project.summary", "context.get"], role="manager")
+        manager = self.grant(
+            idea["id"], ["project.summary", "context.get"], role="manager"
+        )
         self.assertEqual(self.call("project.summary", auth=manager)["ideas"], 1)
         memory = self.grant(idea["id"], ["memory.add"], role="memory")
         self.call(
             "memory.add",
-            dict(idea=idea["id"], category="summary", text="已收到原文", sources=[idea["id"]]),
+            dict(
+                idea=idea["id"],
+                category="summary",
+                text="已收到原文",
+                sources=[idea["id"]],
+            ),
             auth=memory,
         )
         self.expect(
@@ -1107,7 +1292,10 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             lambda: self.call(
                 "variant.save",
                 dict(
-                    id=v1["id"], revision=v1["revision"], changes={"m.py": "x=1"}, reason="refused"
+                    id=v1["id"],
+                    revision=v1["revision"],
+                    changes={"m.py": "x=1"},
+                    reason="refused",
                 ),
                 auth=memory,
             ),
@@ -1115,7 +1303,12 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         review = self.grant(idea["id"], ["memory.add"], role="review")
         self.call(
             "memory.add",
-            dict(idea=idea["id"], category="review", text="需补独立数据对照", sources=[idea["id"]]),
+            dict(
+                idea=idea["id"],
+                category="review",
+                text="需补独立数据对照",
+                sources=[idea["id"]],
+            ),
             auth=review,
         )
         self.assertEqual(self.snap()["idea"][0]["paragraphs"], child["paragraphs"])
@@ -1133,7 +1326,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             ]:
                 dest = self.tmp / uid("isolated")
                 c.repo.export(origin, dest)
-                (dest / "main.py").write_text(sample.compose(original, order), encoding="utf8")
+                (dest / "main.py").write_text(
+                    sample.compose(original, order), encoding="utf8"
+                )
                 for name in order:
                     shutil.copy(RESOURCES / "fixtures/modules" / (name + ".py"), dest)
 
@@ -1155,16 +1350,26 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         i = self.idea()
         v = self.variant(i)
         a = self.grant(i["id"], ["variant.save", "variant.diff"], variant=v["id"])
-        self.expect("CONFLICT", lambda: self.grant(i["id"], ["variant.save"], variant=v["id"]))
+        self.expect(
+            "CONFLICT", lambda: self.grant(i["id"], ["variant.save"], variant=v["id"])
+        )
         self.expect("CONFLICT", lambda: self.save(v, {"a.py": "# owner"}))
         saved = self.call(
             "variant.save",
-            dict(id=v["id"], revision=v["revision"], changes={"a.py": "# agent"}, reason="author"),
+            dict(
+                id=v["id"],
+                revision=v["revision"],
+                changes={"a.py": "# agent"},
+                reason="author",
+            ),
             auth=a,
         )
         self.assertNotEqual(v["commit"], saved["commit"])
         other = self.variant(i)
-        self.expect("SCOPE_DENIED", lambda: self.call("variant.diff", {"id": other["id"]}, auth=a))
+        self.expect(
+            "SCOPE_DENIED",
+            lambda: self.call("variant.diff", {"id": other["id"]}, auth=a),
+        )
         self.call("grant.revoke", dict(target_actor=a["actor"]))
         self.save(saved, {"a.py": "# owner again"})
 
@@ -1172,17 +1377,23 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         self.project()
         i = self.idea()
         auth = self.grant(i["id"], ["question.ask"])
-        q = self.call("question.ask", dict(idea=i["id"], context="question", title="q"), auth=auth)
+        q = self.call(
+            "question.ask", dict(idea=i["id"], context="question", title="q"), auth=auth
+        )
         with self.tx(True) as c:
             c.db.execute("UPDATE authorities SET expires=0")
             changed = c.update(c.get(q["id"]), expires=time.time() - 1)
         self.expect(
             "AUTH_REQUIRED",
             lambda: self.call(
-                "question.ask", dict(idea=i["id"], context="question", title="q"), auth=auth
+                "question.ask",
+                dict(idea=i["id"], context="question", title="q"),
+                auth=auth,
             ),
         )
-        self.expect("STALE_REVISION", lambda: self.dec(changed, "answer", note="too late"))
+        self.expect(
+            "STALE_REVISION", lambda: self.dec(changed, "answer", note="too late")
+        )
 
     def test_T21_http_authority(self):
         from http.client import HTTPConnection
@@ -1193,7 +1404,11 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
         server = http.LocalHTTP(self.h, 0, self.tmp)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        headers = {"Origin": server.origin, "X-RH-Local": "1", "Content-Type": "application/json"}
+        headers = {
+            "Origin": server.origin,
+            "X-RH-Local": "1",
+            "Content-Type": "application/json",
+        }
 
         def req(path, data=None, h=None):
             conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
@@ -1205,28 +1420,40 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
                     h or headers,
                 )
                 result = conn.getresponse()
-                return result.status, json.loads(result.read()), result.getheader("Set-Cookie")
+                return (
+                    result.status,
+                    json.loads(result.read()),
+                    result.getheader("Set-Cookie"),
+                )
             finally:
                 conn.close()
 
         try:
             self.assertEqual(req("/api/state")[0], 401)
             self.assertEqual(
-                req("/health", None, {"Host": f"localhost:{server.server_port}"})[0], 403
+                req("/health", None, {"Host": f"localhost:{server.server_port}"})[0],
+                403,
             )
             ticket = server.ticket()
             ok, _, cookie = req("/api/login", {"ticket": ticket})
             self.assertEqual(ok, 200)
-            self.assertTrue(cookie.startswith("RHSession_v2_" + str(server.server_port) + "="))
+            self.assertTrue(
+                cookie.startswith("RHSession_v2_" + str(server.server_port) + "=")
+            )
             headers["Cookie"] = cookie.split(";")[0]
             self.assertEqual(req("/api/login", {"ticket": ticket})[0], 401)
             self.assertEqual(req("/api/state")[0], 200)
             self.assertEqual(
-                req("/api/state", None, {**headers, "Host": "elsewhere.invalid"})[0], 403
+                req("/api/state", None, {**headers, "Host": "elsewhere.invalid"})[0],
+                403,
             )
             request = {"action": "project.summary", "project": p["id"]}
             self.assertEqual(
-                req("/api/command", request, {**headers, "Origin": "https://example.invalid"})[0],
+                req(
+                    "/api/command",
+                    request,
+                    {**headers, "Origin": "https://example.invalid"},
+                )[0],
                 403,
             )
             self.assertEqual(req("/api/command", dict(request, actor="fake"))[0], 403)
@@ -1259,7 +1486,9 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             conn = HTTPConnection("127.0.0.1", server.server_port, timeout=4)
             try:
                 h = {k: v for k, v in {**headers, **overrides}.items() if v is not None}
-                conn.request("POST" if post else "GET", path, b"{}" if post else None, h)
+                conn.request(
+                    "POST" if post else "GET", path, b"{}" if post else None, h
+                )
                 r = conn.getresponse()
                 r.read()
                 return r.status, r.getheader("Set-Cookie")
@@ -1289,7 +1518,8 @@ class Lab(ReconstructionCases, DesktopCases, MobileCases, V02, unittest.TestCase
             self.assertEqual(call(), (200, None))
             self.assertEqual(call("/api/state", False)[0], 200)
             self.assertEqual(
-                call("/api/state", False, Host=server.host, Origin=server.origin)[0], 401
+                call("/api/state", False, Host=server.host, Origin=server.origin)[0],
+                401,
             )
             with server.serial_lock:
                 next(iter(server.sessions.values()))["until"] = 0
@@ -1347,7 +1577,13 @@ print(json.dumps(dict(metrics={"sum":sum(points)},modules=used,result=points)))
                 interfaces={"vector": "2-int"},
             )
             for name, v, files, unit, needs in [
-                ("alpha", one, ["main.py", "alpha.py", "test_a.py", "data.json"], "test_a.py", []),
+                (
+                    "alpha",
+                    one,
+                    ["main.py", "alpha.py", "test_a.py", "data.json"],
+                    "test_a.py",
+                    [],
+                ),
                 ("beta", two, ["beta.py", "test_b.py"], "test_b.py", ["alpha"]),
             ]
         ]
@@ -1356,7 +1592,11 @@ print(json.dumps(dict(metrics={"sum":sum(points)},modules=used,result=points)))
             goal="frozen outputs",
             items=items,
             command=["main.py"],
-            expected={"metrics": {"sum": 27}, "modules": ["alpha", "beta"], "result": [12, 15]},
+            expected={
+                "metrics": {"sum": 27},
+                "modules": ["alpha", "beta"],
+                "result": [12, 15],
+            },
             dependencies="Python 3.12 standard library",
             data="data.json",
         )
@@ -1465,7 +1705,10 @@ print(json.dumps(dict(metrics={"sum":sum(points)},modules=used,result=points)))
         claim = reg.status(view["id"], password)
         self.expect("AUTH_REQUIRED", lambda: reg.status(view["id"], password))
         key = claim["access_once"]
-        self.expect("SCOPE_DENIED", lambda: engine.authenticate_agent(self.s, key, "other-thread"))
+        self.expect(
+            "SCOPE_DENIED",
+            lambda: engine.authenticate_agent(self.s, key, "other-thread"),
+        )
         who = engine.authenticate_agent(self.s, key, "mock-bridge")
         result = self.call(
             "idea.propose", dict(name="a", goal="b", paragraphs=["a", "b"]), auth=who
@@ -1473,6 +1716,9 @@ print(json.dumps(dict(metrics={"sum":sum(points)},modules=used,result=points)))
         self.assertEqual(result["status"], "pending")
         with self.tx() as c:
             self.assertNotIn(
-                key, "".join(x["result"] for x in c.db.execute("SELECT result FROM receipts"))
+                key,
+                "".join(
+                    x["result"] for x in c.db.execute("SELECT result FROM receipts")
+                ),
             )
         self.assertNotIn(key, rules.serial(self.snap()))

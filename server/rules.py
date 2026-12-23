@@ -120,7 +120,7 @@ def summarize(tasks, decisions):
 
 
 def attempt_allowed(plan, attempts, config, previous=None):
-    require(plan["status"] == "approved", "本轮没有有效授权", "NEEDS_APPROVAL")
+    require(plan["status"] in ("approved","authorized"), "本轮没有有效授权", "NEEDS_APPROVAL")
     require(
         set(config) == set(plan["space"])
         and all(

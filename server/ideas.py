@@ -46,6 +46,7 @@ class Ideas:
         if name == "@fixture":
             return self.resources / "fixtures" / "original", self.resources / "fixtures"
         root = self.store.root / "imports"
+        require(not name.startswith(("import_", ".copy-")), "会话快照不能作为其他项目的原版", "SCOPE_DENIED")
         source = contained(root, name)
         require(source.is_dir() and source.parent == root, "请选中 imports 下的独立子目录")
         return source, root
@@ -245,7 +246,8 @@ class Ideas:
         name, goal = field(a, "name", 100), field(a, "goal")
         direction = field(a, "direction", 100, True) or "未分组"
         origin = c.auth["role"]
-        proposed = bool(a.get("parents")) or origin != "human"
+        draft=getattr(c.store,"autonomous",False) and origin!="human" and not a.get("parents") and not a.get("activate")
+        proposed = bool(a.get("parents")) or (origin != "human" and not draft)
         o = c.create(
             "idea",
             dict(
@@ -257,7 +259,7 @@ class Ideas:
                 guidance=field(a, "guidance", 4000, True),
                 constraints=field(a, "constraints", 4000, True),
                 acceptance=field(a, "acceptance", 4000, True),
-                status="pending" if proposed else ("draft" if a.get("draft") else "active"),
+                status="pending" if proposed else ("draft" if a.get("draft") or draft else "active"),
                 conclusion="尚未验证",
                 conclusion_evidence=[],
                 origin=origin,
@@ -535,6 +537,8 @@ class Ideas:
                 self._inherit(c, d, a)
             elif d["type"] in ("round", "next_round", "high_gpu", "scope"):
                 indices = self.approve_round(c, d, a)["selected"]
+            elif d["type"]=="continuation":
+                require(getattr(c.store,"autonomous",False),"新规则未启用")
             elif d["type"] == "reconstruction":
                 self.approve_reconstruction(c, d, a)
             else:
@@ -557,6 +561,9 @@ class Ideas:
             review_run=c.auth.get("review_run"),
             run_selected=a.get("run_selected") is True,
         )
+        if d["type"]=="continuation" and action=="approve":
+            from .validation_gpu import resume
+            resume(c,saved,a.get("external") is True)
         seq = c.event(
             "question.answered" if question else "decision.closed",
             d["id"],

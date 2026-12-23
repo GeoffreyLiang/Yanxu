@@ -3,6 +3,7 @@
 import datetime as dt
 import re
 
+from .meter import HOUR, hours_text
 from .reviews import LABELS, ROUND_TYPES
 from .rounds import configs, config_args
 from .rules import fingerprint, require, serial
@@ -90,6 +91,11 @@ def format_question(c, d, hub):
             lines.append("达标即停 " + serial(body["target"]))
         if body.get("assets"):
             lines.append("资产 " + serial(body["assets"]))
+        for mode, ref in body.get("input_refs", {}).items():
+            lines.append(("只读数据集" if mode=="dataset" else "只读权重")
+                         + f" · {ref['label']} · {ref['files']} 项 · {ref['bytes']:,} 字节 · 版本 {ref['version']}")
+        if body.get("output_files"):
+            lines.append("独立运行目录内的输出文件（每份最多 1 MiB）" + serial(body["output_files"]))
         if body.get("evaluation_files"):
             lines.append(
                 "向本版专用目录写入评价文件（每份最多 1 MiB）"
@@ -116,9 +122,9 @@ def format_question(c, d, hub):
                 + " MiB",
                 "预计单项 "
                 + str(body.get("hours") or "未知")
-                + " 卡时，合计预算 "
+                + " GPU 小时，合计预算 "
                 + str(body.get("gpu_budget") or "待确认")
-                + " 卡时",
+                + " GPU 小时",
                 "估算依据 " + str(body.get("basis") or "未填"),
             ]
             if not hub.gpu_enforced:
@@ -143,6 +149,14 @@ def format_question(c, d, hub):
             if len(candidates) > 1:
                 options.append(option(SOME, "只批准所填编号，例如 1,3，按 Ctrl+Enter。", True))
         options.append(option(REVISE, "写明要调整的参数并提交。修改后须重新审批。", True))
+    elif kind=="continuation":
+        lines += [("模拟监护器 · " if body.get("simulated") else "本机 GPU · ")+"已停训并释放设备", "本 Idea 累计 GPU 小时 "+str(body["usage"]["used"]),
+                  "实际 GPU 秒明细 "+serial(body["charges"]), "训练 loss "+serial(body["train"]),
+                  "验证 loss "+serial(body["val"]), "指标 "+serial(body["score"]),
+                  "最佳检查点 "+body["checkpoint"]+" · "+str(body["best"]),
+                  "证据缺口 "+body["gap"], "建议追加 "+str(body["hours"])+" GPU 小时",
+                  "预期收益 "+body["benefit"],"停止条件 "+body["stop"],"其他排队 "+serial(body["waiting"])]
+        options=[option(APPROVE,"仅指定检查点重新排队，原额度不重置"),option("转外机","仅生成本地交接说明")]
     elif kind in ("idea", "inherit"):
         idea = c.get(d["idea"], "idea")
         lines += [
@@ -161,7 +175,7 @@ def format_question(c, d, hub):
                 ),
             ]
         else:
-            options = [option(APPROVE, "激活此 Idea，训练仍须另行申请。")]
+            options = [option(APPROVE, "激活此 Idea，按当前验证策略调度。")]
     elif kind == "reconstruction":
         keep, older = body["keep"], body["older"]
         lines += [
@@ -214,13 +228,26 @@ def format_question(c, d, hub):
             ]
             if body.get("old_thread"):
                 lines += ["原会话 " + body["old_thread"]]
-        elif kind == "credit":
+        elif kind == "probe_limit":
+            before = body["before"]
             lines += [
                 "演练账户" if body["simulated"] else "真实测算账户",
-                f"剩余 {body['before']['remaining']} GPU 秒，申请追加 {body['seconds']} GPU 秒。",
+                f"总额度从 {hours_text(before['total'])} 调整到 {hours_text(body['hours'])} GPU 小时，含此前追加。",
+                f"已用 {hours_text(before['used'])}，预占 {hours_text(before['reserved'])} GPU 小时。",
+                "仅调整此 Idea 的测算总额度，不清零用量，不批准训练。",
+            ]
+        elif kind == "credit":
+            previous = body["before"]["remaining"]
+            if "hours" in body:
+                amount = body["hours"]
+            else:
+                previous, amount = previous / HOUR, body["seconds"] / HOUR
+            lines += [
+                "演练账户" if body["simulated"] else "真实测算账户",
+                f"剩余 {hours_text(previous)} GPU 小时，申请追加 {hours_text(amount)} GPU 小时。",
                 body["reason"],
             ]
-        elif kind == "manager":
+        elif kind in ("manager","direction"):
             lines += [
                 body["why"],
                 "当前 " + serial(body["before"]),
@@ -228,8 +255,26 @@ def format_question(c, d, hub):
             ]
         elif kind == "control":
             lines += [body["text"]]
+        elif kind == "local_import":
+            budget = body.get("budget")
+            ref = body.get("mode") in ("dataset","weights")
+            if budget:
+                lines += [
+                    f"磁盘预算不足。处理及预留共需 {budget['needed']:,} 字节，"
+                    f"可用 {budget['remaining']:,} 字节。" + (f"总上限 {budget['limit']:,} 字节。" if budget["limit"] is not None else "按磁盘实际可用空间分配。"),
+                    "请先释放空间。批准仅重试此次申请，不提高磁盘上限。",
+                ]
+            lines += [
+                "Windows 来源 " + body["source"],
+                "仅当前 Idea 主会话可读取" if d["idea"] else "供项目总管读取",
+                f"纳入 {body['included']} 项，排除 {body['excluded']} 项，共 {body['bytes']:,} 字节。",
+                "前 8 项 " + serial(body["sample"]),
+                "清单指纹 " + body["signature"],
+                ("只读引用原件，校验后登记 SHA-256。" if ref else "仅复制到 WSL。")
+                + "读取的分片可能发送给模型提供方。原文件不变，不授权实验。",
+            ]
         elif kind == "activation":
-            lines += [body["goal"], "仅将当前想法设为已激活，允许创建方案。本次不授权任何实验或算力。"]
+            lines += [body["goal"], "激活后可创建方案。自主模式下可直接提交受管 CPU 实验。"]
         elif kind == "batch":
             lines += [
                 f"共 {body['max_jobs']} 个隔离 CPU 作业，预算 {body['seconds_budget']} 秒，关页继续，无自动重跑。",
@@ -313,6 +358,8 @@ def parse_answer(d, payload, answer):
         else "approve",
         note=reason.strip(),
     )
+    if d["type"]=="continuation" and choice=="转外机":
+        args["external"]=True
     if d["type"] == "reconstruction" and choice in (ACCEPT_OUTPUT, REPLACE_OUTPUT):
         require(
             (choice == REPLACE_OUTPUT) == bool(d["details"]["older"]),

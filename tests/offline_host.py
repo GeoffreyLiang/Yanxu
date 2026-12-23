@@ -13,7 +13,9 @@ from server import host, storage
 from server.rules import serial, require
 
 BASE = Path(__file__).resolve().parents[1]
-LAB = Path.home() / "research-hub-tests"
+_profile = BASE / "local.json"
+LAB = (Path(json.loads(_profile.read_text(encoding="utf-8-sig"))["test_root"]).expanduser()
+       if _profile.is_file() else Path.home()/"research-hub-tests")
 INSTANCE = "acpRegistry_yanxu_test"
 
 
@@ -45,14 +47,16 @@ class Synthetic(BaseHTTPRequestHandler):
         body = json.loads(raw)
         tools = body.get("tools", [])
         names = [t.get("name", "") for t in tools]
-        wanted = next((n for n in names if n.endswith("yanxu_summary")), None)
         items = body.get("input", [])
         user = max(
             (n for n, x in enumerate(items) if x.get("role") == "user"), default=0
         )
-        finished = any(
-            str(obj.get("call_id", "")).startswith("call_yx_") for obj in items[user:]
-        )
+        replies = [obj for obj in items[user:] if obj.get("type", "").endswith("_output")
+                   and str(obj.get("call_id", "")).startswith("call_yx_")]
+        show = len(replies) == 1 and "show_review_card" in serial(replies)
+        tool = "yanxu_review_card" if show else "yanxu_summary"
+        wanted = next((n for n in names if n.endswith(tool)), None)
+        finished = bool(replies) and not show
         import re
 
         marker = (
@@ -81,7 +85,7 @@ class Synthetic(BaseHTTPRequestHandler):
                 call_id="call_yx_" + unique,
                 name="exec",
                 namespace="functions",
-                input="text((await tools.mcp__yanxu__yanxu_summary({})).structuredContent)",
+                input="text((await tools.mcp__yanxu__" + tool + "({})).structuredContent)",
                 status="completed",
             )
         elif wanted and not finished:
@@ -114,7 +118,7 @@ class Synthetic(BaseHTTPRequestHandler):
                 content=[
                     {
                         "type": "output_text",
-                        "text": "研序 · 本地演练，已读取科研卡片。"
+                        "text": "研序 · 本地演练，已读取科研摘要。"
                         + ((" " + marker.group()) if marker else "")
                         + suffix,
                     }
@@ -156,7 +160,7 @@ def synthetic_provider(t, codex=None, endpoint=None):
         require(not (test_home / "auth.json").exists(), "测试账户不能使用登录信息")
         (test_home / "config.toml").write_text(f"""
 model_provider = "local_fixture"
-model = "gpt-6.3-astra"
+model = "gpt-5.5"
 check_for_update_on_startup = false
 [features]
 enable_mcp_apps = true
@@ -181,7 +185,7 @@ trust_level = "trusted"
     config.write_text(serial(settings))
     t.provider = {
         "instance": "codex" if codex else INSTANCE,
-        "model": "gpt-6.3-astra" if codex else "echo",
+        "model": "gpt-5.5" if codex else "echo",
         "echo": True,
         "enabled": lambda p: p["fixture"],
     }
@@ -203,11 +207,8 @@ def main():
         "测试路径无效",
     )
     host.usable(root, BASE)
-    remaining = (
-        (5120 << 20)
-        - storage.disk_used(Path.home() / "research-hub")
-        - storage.disk_used(LAB)
-    )
+    from server.disk_policy import test_headroom
+    remaining=test_headroom()
     require(remaining > 128 << 20, "WSL 测试空间不足")
     st = storage.Store(
         root,

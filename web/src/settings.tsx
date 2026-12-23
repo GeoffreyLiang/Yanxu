@@ -195,11 +195,11 @@ function Settings() {
               </div>
               <div className="form2">
                 <Num
-                  title="单项 GPU 时阈值"
+                  title="单项训练阈值（GPU 小时）"
                   step="any"
                   value={edit.max_gpu_hours}
                   set={(v) => patch('max_gpu_hours', v)}
-                  hint="空值按成本未知处理"
+                  hint="空值按成本未知处理。Idea 测算额度在「算力与调度」调整"
                 />
                 <Num
                   title="显存阈值（MiB）"

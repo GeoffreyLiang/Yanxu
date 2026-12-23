@@ -175,6 +175,51 @@ class MobileCases:
                 )
                 self.assertFalse(phone.enabled)
 
+    def test_center_routes_two_projects_and_reports_delivery_failures(self):
+        self.project(empty=True)
+        phone, t, _ = self.fixture_phone()
+        for n in (1, 2):
+            if n == 2:
+                self.project(empty=True)
+            idea = self.idea(f"测试方向{n}")
+            self.call("question.ask", dict(idea=idea["id"], title="确认方案", context="测试"))
+            with self.tx(True) as c:
+                row = c.items("phone_delivery")[0]
+                c.update(row, status="sent", run=f"test_run_{n}")
+        with patch.object(t, "call", return_value={"delivered": True}) as publish:
+            phone.publish()
+            phone.publish()
+            self.assertEqual(publish.call_count, 1)
+            msg = publish.call_args.args[1]["doc"]["pending"]
+            for n in (1, 2):
+                self.assertIn(f"测试方向{n} · 研究问题", msg)
+                self.assertIn(f"/workflows?env=test-site&run=test_run_{n}", msg)
+            with self.tx(True) as c:
+                c.update(c.items("phone_delivery")[0], status="failed")
+            phone.publish()
+            msg = publish.call_args.args[1]["doc"]["pending"]
+            self.assertIn("手机详情投递失败", msg)
+            self.assertIn("run=test_run_1", msg)
+            self.assertNotIn("run=test_run_2", msg)
+            self.assertEqual(phone.pending_count, 2)
+
+    def test_no_repeat_center_message_when_pending_or_closed(self):
+        _, _, _, d = self.group()
+        phone, t, _ = self.fixture_phone()
+        with self.tx(True) as c:
+            c.update(c.items("phone_delivery")[0], status="sent", run="test_run_1")
+        with patch.object(t, "call", return_value={"delivered": True}) as post:
+            phone.publish()
+            self.assertTrue(post.call_args.args[1]["notify"])
+            phone.last_write = 0
+            phone.publish()
+            self.assertFalse(post.call_args.args[1]["notify"])
+            with self.tx(True) as c:
+                c.update(c.get(d["id"]), status="expired")
+            phone.publish()
+            self.assertFalse(post.call_args.args[1]["notify"])
+            self.assertEqual(phone.pending_count, 0)
+
     def test_T44_android_cross_channel_race(self):
         i, v, r, d = self.group()
         phone, t, session = self.fixture_phone()

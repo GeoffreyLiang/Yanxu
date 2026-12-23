@@ -6,6 +6,7 @@ import json
 import os
 import resource
 import signal
+import sys
 import subprocess
 import time
 from pathlib import Path
@@ -46,13 +47,18 @@ def owned(record, marker):
         return False
 
 
-def sandbox(root, args, timeout, slots=()):
+def sandbox(root, args, timeout, slots=(), inputs=()):
     # 只有获批的文件描述符可以写入宿主。模型看不到宿主路径或同组其他版本。
     outputs = []
     if slots:
         outputs = ["--dir", "/output", "--setenv", "YANXU_OUTPUT_DIR", "/output"]
         for name, fd in slots:
             outputs.extend(["--bind", "/proc/self/fd/" + str(fd), "/output/" + name])
+    mounts = []
+    for mode, path, files in inputs:
+        mounts.extend(["--setenv", "YANXU_" + mode.upper(), path])
+        for name, fd in files:
+            mounts.extend(["--ro-bind", "/proc/self/fd/" + str(fd), "/inputs/" + mode + "/" + name])
     return [
         "/usr/bin/bwrap",
         "--die-with-parent",
@@ -104,6 +110,7 @@ def sandbox(root, args, timeout, slots=()):
         "PYTHONHASHSEED",
         "0",
         *outputs,
+        *mounts,
         "--",
         "/usr/bin/prlimit",
         "--cpu=" + str(timeout + 1),
@@ -138,6 +145,51 @@ def output_slots(job):
         yield slots
 
 
+@contextlib.contextmanager
+def input_slots(job, folder, stop_reason):
+    if not job.get("input_refs"):
+        yield []
+        return
+    import sqlite3
+    import hashlib
+
+    # worker 以 -I 运行；仅引入本程序目录，不加载研究项目中的模块。
+    if __name__ == "__main__":
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from server.local_imports import CHUNK, block_at, check_reference, reference_fd
+    from server.storage import Context
+    from server.rules import require
+
+    db_path = folder.parents[3] / "state/hub.db"
+    inputs = []
+    with contextlib.ExitStack() as stack:
+        with contextlib.closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            c = Context(None, db, folder.parents[1].name, {"actor": "worker"}, "read")
+            entries = []
+            for mode, expected in job["input_refs"].items():
+                row = c.get(expected["id"], "local_import")
+                require(check_reference(c, row, job["idea"], mode) == expected, "输入版本不符")
+                entries.append((mode, row))
+        for mode, row in entries:
+            files = []
+            for meta in row["verified"]["files"]:
+                if meta["excluded"]:
+                    continue
+                fd = stack.enter_context(reference_fd(row, meta))
+                sha = hashlib.sha256()
+                for start in range(0, meta["bytes"], CHUNK):
+                    require(not stop_reason(), "授权已结束")
+                    sha.update(block_at(fd, meta, start))
+                require(sha.hexdigest() == meta["sha256"], "只读文件已变化")
+                files.append((meta["path"], fd))
+            path = "/inputs/" + mode
+            if row["manifest"]["source_kind"] == "file":
+                path += "/" + files[0][0]
+            inputs.append((mode, path, files))
+        yield inputs
+
+
 def utc():
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
 
@@ -153,6 +205,7 @@ def guard(folder):
     atomic(folder / "owner.json", owner)
     result = {"marker": marker, "exit": None, "started": utc(), "reason": "boot", "seconds": 0}
     child = None
+    checking = False
     try:
         while not (folder / "go.json").is_file():
             if (folder / "stop").exists() or time.monotonic() - begin > 15:
@@ -174,14 +227,28 @@ def guard(folder):
         if reason:
             result["reason"] = reason
             return
+        checking = True
         with (
             (folder / "stdout").open("xb") as out,
             (folder / "stderr").open("xb") as err,
             output_slots(job) as slots,
+            input_slots(job, folder, stop_reason) as inputs,
         ):
+            checking = False
+            reason = stop_reason()
+            if reason:
+                result["reason"] = reason
+                return
+            if job.get("gpu"):
+                if __name__=="__main__":
+                    sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+                from server.gpu_live import run
+                run(folder,job,result,owner,slots,inputs,out,err,stop_reason)
+                return
             child = subprocess.Popen(
-                sandbox(folder / "src", job["args"], job["timeout"], slots),
-                pass_fds=tuple(fd for _, fd in slots),
+                sandbox(folder / "src", job["args"], job["timeout"], slots, inputs),
+                pass_fds=tuple(fd for _, fd in slots)
+                + tuple(fd for _, _, files in inputs for _, fd in files),
                 stdin=subprocess.DEVNULL,
                 stdout=out,
                 stderr=err,
@@ -195,8 +262,13 @@ def guard(folder):
             except OSError:
                 pass
             atomic(folder / "owner.json", owner)
+            suspended=False
             while child.poll() is None:
                 reason = stop_reason()
+                hold=not reason and bool(read(folder/"go.json").get("pause"))
+                if suspended!=hold and owned(owner.get("child",{}),marker) and child.pid==owner["child"]["group"]:
+                    os.killpg(child.pid,signal.SIGSTOP if hold else signal.SIGCONT)
+                    suspended=hold
                 if reason:
                     if (
                         owned(owner.get("child", {}), marker)
@@ -220,8 +292,11 @@ def guard(folder):
             code = child.wait()
             result["exit"] = code
             result["reason"] = reason or ("completed" if code == 0 else "crash")
+            checking = True
     except Exception as ex:
         result["reason"] = "environment"
+        if job.get("input_refs") and checking:
+            result["reason"] = stop_reason() or "input_changed"
         result["error"] = type(ex).__name__
     finally:
         if child and child.poll() is None:

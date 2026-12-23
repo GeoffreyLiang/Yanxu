@@ -89,7 +89,8 @@ def main():
     parser.add_argument("action", choices=["serve", "stop", "open"])
     parser.add_argument("--test-root", type=Path, required=True)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--budget-mib", type=int, required=True)
+    parser.add_argument("--budget-mib", required=True)
+    parser.add_argument("--reserve-mib", type=int,default=2048)
     parser.add_argument("--port", type=int, default=18337)
     parser.add_argument("--lab", default="v02-demo")
     args = parser.parse_args()
@@ -135,8 +136,8 @@ def main():
         print("OPEN " + host.local_call(root, "open"), flush=True)
         return
     require(args.action == "serve", "请先启动演练")
-    used = storage.disk_used(lab) + storage.disk_used(live)
-    available = (args.budget_mib << 20) - used
+    from server.disk_policy import parse_limit,headroom
+    available=headroom(live,lab,parse_limit(args.budget_mib),args.reserve_mib<<20)
     require(available > (100 << 20), "合计预算不足")
     st = storage.Store(
         root,

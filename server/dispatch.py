@@ -7,6 +7,7 @@ import subprocess
 import time
 
 from .policies import effective
+from . import autonomy, load_guard, gpu_live
 from .rules import ACTIVE, TERMINAL, Problem, fingerprint, hit_target, require, serial
 from .safety import digest_file, scrub
 from .storage import Context, now, uid
@@ -33,6 +34,8 @@ def valid_until(c, task):
     if task.get("batch"):
         batch = c.get(task["batch"], "batch")
         return min(batch["expires"], grant_until(c, task)) if batch["status"] == "active" else 0
+    if task.get("autonomous"):
+        return min(task.get("leased",time.time())+task["timeout"]+30,grant_until(c,task)) if autonomy.enabled(c) else 0
     return min(expires(c), grant_until(c, task))
 
 
@@ -91,13 +94,13 @@ class Dispatch:
     def run_stop(self, c, a):
         c.require_human()
         scope = a["scope"]
-        require(scope in ("all", "project", "task", "pause", "resume"), "停止范围无效")
-        if scope == "all":
+        require(scope in ("all","pause_all", "project", "task", "pause", "resume"), "停止范围无效")
+        if scope in ("all","pause_all"):
             stopped = []
             for row in c.db.execute("SELECT id,revision FROM projects").fetchall():
                 other = Context(c.store, c.db, row["id"], c.auth, c.request)
                 stopped.append(
-                    self.run_stop(other, dict(scope="project", revision=row["revision"]))
+                    self.run_stop(other, dict(scope="project" if scope=="all" else "pause", revision=row["revision"]))
                 )
             return {"projects": stopped}
         p = c.project()
@@ -145,6 +148,7 @@ class Dispatch:
 
     def _lease(self, c, t, batch):
         self.dispatch_check(c, t, batch)
+        gpu=gpu_live.lease(self,c,t,c.get(t["round"],"round")) if t["device"]=="gpu" else None
         marker = secrets.token_hex(24)
         args = t["command"]
         folder = job_dir(c, t)
@@ -162,6 +166,8 @@ class Dispatch:
             task=t["id"],
             variant=t["variant"],
             status="frozen",
+            input_refs=t.get("input_refs",{}),
+            output_files=t.get("output_files",[]),
             inputs={
                 k: t[k]
                 for k in (
@@ -184,16 +190,27 @@ class Dispatch:
             manifest=files,
         )
         job = {"marker": marker, "args": args, "timeout": t["timeout"]}
+        if t.get("input_refs"):
+            job["input_refs"] = t["input_refs"]
+            job["idea"] = t["idea"]
         output = None
         if t.get("evaluation_files"):
             output = self.allocate_task_output(c, t)
             job["output"] = str(c.store.root / output["path"])
             job["files"] = t["evaluation_files"]
+        elif t.get("output_files") or gpu:
+            (folder / "output").mkdir(mode=0o700)
+            job["output"] = str(folder / "output")
+            job["files"] = list(t.get("output_files",[]))
+            if gpu:
+                job["gpu"]=gpu
+                job["files"]=list(dict.fromkeys([*job["files"],"best.pt","history.json"]))
         atomic(folder / "job.json", job)
         leased = c.update(
             t,
             status="leased",
             reconstruction=output["id"] if output else None,
+            gpu_job=gpu["id"] if gpu else None,
             lease=marker,
             leased=time.time(),
             reason="等待执行器登记",
@@ -261,6 +278,8 @@ class Dispatch:
             "SCOPE_DENIED",
         )
         folder = job_dir(c, t)
+        if t.get("gpu_job") and not gpu_live.progress(c,t,folder,result):
+            return t
         why = result["reason"]
         status = "cancelled" if why in ("expired", "cancelled") else "failed"
         metrics = {}
@@ -270,6 +289,7 @@ class Dispatch:
             "timeout": "达到单次时长上限",
             "crash": "程序异常退出",
             "environment": "执行器环境异常",
+            "input_changed": "只读引用缺失、变更或无法校验，请重新登记并申请实验",
         }.get(why, "结果不完整")
         failure = why if status == "failed" else None
         if why == "completed" and result.get("exit") == 0:
@@ -341,12 +361,14 @@ class Dispatch:
             "experiment",
             source=t["id"],
         )
+        if t.get("gpu_job"):
+            gpu_live.checkpoint(self,c,saved,r,folder)
         # 写入 Idea 回执并通知当前 T3 主会话。
         bindings = c.items("binding", idea=t["idea"], active=True)
         if bindings:
             from .reviews import wake
 
-            if status != "cancelled":
+            if status != "cancelled" and (not autonomy.enabled(c) or t.get("autonomous")):
                 wake(c, t["idea"], seq, t["id"], "diagnose" if failure else "analyse")
             number = len(c.items("message", idea=t["idea"])) + 1
             message = c.create(
@@ -397,6 +419,12 @@ class Dispatch:
                 },
                 project["revision"],
             )
+        if t.get("autonomous"):
+            why_blocked=autonomy.branch_state(c,r)
+            if why_blocked:
+                autonomy.notice(c,r["idea"],"branch."+r["branch"],why_blocked)
+            if goal_hit:
+                autonomy.notice(c,r["idea"],"target."+r["branch"],"已达停止条件",metrics=metrics)
         if goal_hit:
             for other in c.items("task", round=t["round"]):
                 if other["status"] in ("queued", "waiting"):
@@ -410,10 +438,12 @@ class Dispatch:
             result = read(folder / "result.json")
             if result.get("marker") == t.get("lease"):
                 return self._finish(c, t, result)
+        if t.get("gpu_job") and t["status"]!="unknown":
+            gpu_live.progress(c,t,folder)
         owner = read(folder / "owner.json") if (folder / "owner.json").exists() else None
         if owner and owner.get("marker") == t.get("lease") and owned(owner, t["lease"]):
             until = valid_until(c, t)
-            if until <= time.time() or c.project()["stopped"] or t.get("cancel_requested"):
+            if until <= time.time() or c.project()["stopped"] or t.get("cancel_requested") or (t.get("gpu_job") and c.project()["paused"]):
                 (folder / "stop").touch(exist_ok=True)
                 return t
             if t["status"] == "leased":
@@ -431,11 +461,19 @@ class Dispatch:
                     device=t["device"],
                     command=t["command"],
                 )
-                t = c.update(t, status="running", reason="受控 CPU 执行中", started=now())
+                t = c.update(t, status="running", reason="受控 "+t["device"].upper()+" 执行中", started=now())
             if t["status"] == "running":
                 go = folder / "go.json"
-                if not go.exists() or abs(read(go)["until"] - until) > 0.5:
-                    atomic(go, dict(marker=t["lease"], until=until))
+                hold=""
+                if t.get("autonomous") and not t.get("gpu_job"):
+                    hold="研究者暂停" if c.project()["paused"] else load_guard.limit(self.load)
+                    if not hold and t.get("throttled") and time.time()-t.get("pressure_at",0)<5:
+                        hold="等待负载稳定"
+                    if hold!=t.get("throttled",""):
+                        t=c.update(t,throttled=hold,reason=hold or "受控 CPU 执行中",
+                            pressure_at=time.time() if hold and hold!="等待负载稳定" else t.get("pressure_at",0))
+                if not go.exists() or abs(read(go)["until"] - until)>0.5 or bool(hold)!=read(go).get("pause",False):
+                    atomic(go,dict(marker=t["lease"],until=until,pause=bool(hold)))
             return t
         if t["status"] != "unknown" and time.time() - t["leased"] > 4:
             c.event("task.unknown", t["id"], reason="无法核实进程及回执")
@@ -460,6 +498,7 @@ class Dispatch:
             ]
         launch = []
         active = 0
+        reserved = 0
         for pid in ids:
             with self.store.tx(True) as db:
                 c = self.sysctx(db, pid)
@@ -474,7 +513,13 @@ class Dispatch:
                             if t["status"] != "unknown":
                                 c.update(t, status="unknown", reason="执行记录异常，隔离待核实")
                 self.review_batches(c)
-                active += sum(1 for t in c.items("task") if t["status"] in ACTIVE)
+                for t in c.items("task"):
+                    if t["status"] in ACTIVE:
+                        active+=1
+                        if t["status"]!="running" or not self.load or t["leased"]>=self.load["at"]-2:
+                            reserved+=1
+        with self.store.tx(True) as db:
+            chosen=gpu_live.select(self,db) if ids else None
         for pid in ids:
             with self.store.tx(True) as db:
                 c = self.sysctx(db, pid)
@@ -491,7 +536,24 @@ class Dispatch:
                     c.items("task", status="queued"), key=lambda j: (-j["priority"], j["queued"])
                 ):
                     reason = ""
-                    if not batch and expires(c) <= time.time():
+                    if job.get("legacy_hold"):
+                        continue
+                    if job["device"]=="gpu" and job["id"]!=chosen:
+                        reason="等待显卡释放、预算或调度顺序"
+                    elif job.get("autonomous"):
+                        if not autonomy.enabled(c):
+                            reason="自主调度已关闭"
+                        elif batch:
+                            reason="等待旧批次结束"
+                        else:
+                            plan=c.get(job["round"],"round")
+                            reason=autonomy.branch_state(c,plan) or load_guard.limit(self.load,reserved+1)
+                            if c.items("validation",idea=job["idea"],category="branch_stop",branch=plan["branch"]):
+                                reason="已结束此技术分支"
+
+                    if reason:
+                        pass
+                    elif not job.get("autonomous") and not batch and expires(c) <= time.time():
                         reason = "等待交互授权或指定批次"
                     elif active >= scope[0]["effective"]["cpu"]:
                         reason = "全局 CPU 槽位已满"
@@ -499,14 +561,24 @@ class Dispatch:
                         reason = "项目或任务并行上限"
                     else:
                         try:
-                            locked = self._lease(c, job, batch)
+                            db.execute("SAVEPOINT attempt_lease")
+                            try:
+                                locked = self._lease(c, job, batch)
+                            except Exception:
+                                db.execute("ROLLBACK TO attempt_lease")
+                                raise
+                            finally:
+                                db.execute("RELEASE attempt_lease")
                             launch.append((pid, locked["id"]))
                             active += 1
                             project_used += 1
+                            reserved+=1
                         except Problem as ex:
                             reason = ex.message
                         except (ValueError, OSError):
                             reason = "输入或工作区核验失败"
+                    if reason and job.get("autonomous") and time.time()-job["queued"]>=60:
+                        autonomy.notice(c,job["idea"],"wait."+job["variant"],reason)
                     if reason and reason != job.get("reason"):
                         c.update(job, reason=reason)
                         c.event("task.waiting", job["id"], reason=reason)

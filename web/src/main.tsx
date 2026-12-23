@@ -301,6 +301,12 @@ function App() {
               <strong>{nav.find((x) => x[0] === page)[1]}</strong>
             </div>
             <T3Entry compact />
+            {s.t3.presets && (
+              <button className="yxPresetEntry" title="Linux T3 供应商与密钥" aria-label="供应商预设"
+                onClick={() => open(<ProviderPresets />)}>
+                <Icon name="tune" size={16} /><span>供应商预设</span>
+              </button>
+            )}
             {s.mobile?.available && (
               <button
                 className="yxPhoneEntry"
@@ -618,11 +624,11 @@ function SystemHealth() {
       <Pair k="未知占用" v={s.resources.unknown + ' 路'} />
       <Pair k="CPU" v={h.cpu ? '隔离检查通过' : '不可用'} />
       <Pair k="GPU" v={h.gpu?.name || '未知'} />
-      <Pair k="自动训练" v="关闭 · 设备授权未通过完整验收" />
+      <Pair k="自动训练" v={s.validation_policy?.gpu_live ? "已启用 · 单卡串行" : "关闭 · 未核实受管设备"} />
       <Pair k="个人知识库" v={h.knowledge?.state || '未刷新'} />
       <Pair k="监测于" v={date(h.updated, true)} />
       <Note>
-        关闭浏览器后，交互任务在授权宽限结束时停止。只有显式批准的隔离样例批次可以继续。退出整个服务请使用本地停止入口。
+        {s.autonomous ? '关闭浏览器不停止自主任务。暂停项目会停止当前受管 GPU 作业，保留已写入的检查点。' : '交互任务在授权宽限结束时停止。退出整个服务请使用本地停止入口。'}
       </Note>
     </Dialog>
   )

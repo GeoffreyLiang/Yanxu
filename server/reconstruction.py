@@ -206,6 +206,11 @@ class Reconstructions:
     def reconstruction_review(self, c, a):
         new = c.get(a["id"], "reconstruction", a["revision"])
         _require_owner(c, new["idea"])
+        if getattr(c.store,"autonomous",False):
+            if not a.get("request_cleanup"):
+                return new
+            c.require_human()
+            require(_range(c,new)["older"],"没有可清理的旧成果")
         return self._request_reconstruction(c, new)
 
     def _request_reconstruction(self, c, new):
@@ -227,7 +232,7 @@ class Reconstructions:
             c,
             "reconstruction",
             new["id"],
-            "确认重建可用 · " + new["version"],
+            ("单独确认删除旧评价结果 · " if getattr(c.store,"autonomous",False) else "确认重建可用 · ") + new["version"],
             scope,
             new["idea"],
             new["revision"],
@@ -288,6 +293,9 @@ class Reconstructions:
             c.event(
                 "reconstruction.ready", key, count=len(files), bytes=new["bytes"], digest=digest
             )
+            if getattr(c.store,"autonomous",False):
+                c.event("reconstruction.delivered",key,idea=new["idea"],deleted=False)
+                return
             try:
                 self._request_reconstruction(c, new)
             except Problem as exc:

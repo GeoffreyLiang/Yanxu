@@ -6,13 +6,17 @@ import os
 import re
 import socketserver
 import threading
+import time
 
 from .rules import Problem, require, serial
 from .safety import scrub
 from .storage import Context, secure_hash, uid
 from .t3_bridge import Offline
+from . import local_imports
 
 MAIN = {
+    "direction.request",
+    "validation.record",
     "reconstruction.prepare",
     "reconstruction.review",
     "idea.request_activation",
@@ -38,9 +42,23 @@ MAIN = {
     "trace.search",
     "inherited",
     "project.summary",
+    "local_preview",
+    "local_import",
+    "local_read",
 }
-MANAGER = {"project.digest", "project.summary", "manager.propose", "question.ask", "idea.propose"}
+MANAGER = {
+    "project.digest",
+    "project.summary",
+    "manager.propose",
+    "question.ask",
+    "idea.propose",
+    "local_preview",
+    "local_import",
+    "local_read",
+}
 SCOPED = {
+    "direction.request",
+    "validation.record",
     "reconstruction.prepare",
     "reconstruction.review",
     "idea.request_activation",
@@ -54,12 +72,40 @@ SCOPED = {
     "probe.status",
     "probe.extend",
 }
-EXPOSE = {"summary", "attach", "research", "choices"}
+EXPOSE = {"summary", "review_card", "attach", "research", "choices"}
+LOCAL_READ = {"local_preview", "local_read"}
+LOCAL_WRITE = {"local_import"}
+
+
+def new_reviews(c, b):
+    # 同一审批单在总管、主会话和换绑后的会话中只展示一次。展示不等于批准。
+    return c.db.execute(
+        "SELECT o.id, json_extract(o.data,'$.title') AS title, "
+        "json_extract(o.data,'$.subject') AS subject FROM objects o "
+        "WHERE o.project=? AND o.kind='decision' AND json_extract(o.data,'$.status')='pending' "
+        "AND json_extract(o.data,'$.expires')>? "
+        "AND (?='manager' OR json_extract(o.data,'$.idea')=?) "
+        "AND NOT EXISTS (SELECT 1 FROM events e WHERE e.project=o.project "
+        "AND e.target=o.id AND e.topic='t3.card_issued') ORDER BY o.rowid",
+        (c.pid, time.time(), b["role"], b["idea"]),
+    ).fetchall()
+
+
+def review_hint(c, b):
+    return {"show_review_card": True} if new_reviews(c, b) else {}
 
 
 def view(c, b, hub):
+    imports = local_imports.summary(c, b.get("idea"))
+    gpu_info={"available":bool(hub.gpu_profile),"device":hub.gpu_profile["name"] if hub.gpu_profile else None,
+              "reason":"" if hub.gpu_profile else hub.gpu_reason,"runtime":"Python 3.10 / PyTorch 2.8 CUDA 12.9" if hub.gpu_profile else None}
     if b["role"] == "manager":
-        return {"manager": True, "project": hub.project_digest(c, {}), "url": hub.t3.url}
+        return {
+            "local_imports": imports,
+            "manager": True,"gpu_execution":gpu_info,
+            "project": hub.project_digest(c, {}),
+            "url": hub.t3.url,
+        }
     i = c.get(b["idea"], "idea")
     selected = {}
     for key, fields in {
@@ -76,15 +122,31 @@ def view(c, b, hub):
     return dict(
         idea={k: i[k] for k in ("id", "name", "goal", "revision", "status", "conclusion")},
         budget=hub.probe_status(c, {"idea": i["id"]}),
+        gpu_execution=gpu_info,
+        gpu_jobs=[{k:j.get(k) for k in ("task","kind_name","status","charged","reserved","start","deadline","outcome","checkpoint","extension")} for j in c.items("gpu_job",idea=i["id"],simulated=False)[-10:]],
         project=c.project()["name"],
+        local_imports=imports,
         url=hub.t3.url,
         **selected,
     )
 
 
+def windows_access(hub):
+    if not getattr(hub.t3, "presets", None) or hub.t3.provider:
+        return {}
+    drives = [letter.upper() for letter in "abcdefghijklmnopqrstuvwxyz"
+              if os.path.ismount("/mnt/" + letter)]
+    return {"windows_read": {
+        "drives": drives,
+        "instructions": "可直接通过 shell 或 Python 只读搜索和读取本机 Windows 各盘文件。"
+                        "可用 wslpath -u 转换路径。local_imports 只列已登记资料，"
+                        "为空也可以按交接路径直接查找原件。普通读取无需导入，实验按当前策略调度。",
+    }}
+
+
 def execute(hub, req):
     operation = req["op"]
-    require(operation in EXPOSE, "未知接口")
+    require(operation in EXPOSE | LOCAL_READ | LOCAL_WRITE, "未知接口")
     key = req["key"]
     require(isinstance(key, str) and re.fullmatch("[a-f0-9]{64}", key), "会话证明无效")
     digest = secure_hash(key)
@@ -92,7 +154,8 @@ def execute(hub, req):
     if operation == "attach":
         thread = a["thread"]
         require(
-            re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_:-]{5,159}", thread), "请填写正确的 T3 会话 ID"
+            re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_:-]{5,159}", thread),
+            "请填写正确的 T3 会话 ID",
         )
         target = hub.t3.cli("thread", "show", thread)["thread"]
         require(
@@ -107,7 +170,11 @@ def execute(hub, req):
                 hub.store,
                 db,
                 a["project"],
-                {"role": "unbound", "actor": "connection_" + digest[:10], "transport": "t3-mcp"},
+                {
+                    "role": "unbound",
+                    "actor": "connection_" + digest[:10],
+                    "transport": "t3-mcp",
+                },
                 uid("connect"),
             )
             c.project()
@@ -134,7 +201,7 @@ def execute(hub, req):
                 url=hub.t3.url,
                 message="等待研究者在 T3 Needs you 核对会话 ID 和核对码。",
             )
-    with hub.store.tx() as db:
+    with hub.store.tx(operation == "review_card") as db:
         row = db.execute(
             "SELECT project,id FROM objects WHERE kind='binding' AND "
             "json_extract(data,'$.active')=1 AND json_extract(data,'$.mode')='t3' "
@@ -143,6 +210,7 @@ def execute(hub, req):
         ).fetchone()
         if not row:
             return dict(
+                **windows_access(hub),
                 unbound=True,
                 url=hub.t3.url,
                 message="从研序看板复制项目和 Idea 编号，在本会话调用 yanxu_attach 申请关联。",
@@ -162,17 +230,46 @@ def execute(hub, req):
             actions=sorted(MAIN if role == "agent" else MANAGER),
         )
         c.auth = auth
+        if operation == "review_card":
+            fresh = new_reviews(c, b)
+            if not fresh:
+                return {"silent": True}
+            card = view(c, b, hub)
+            card["autonomous"]=getattr(c.store,"autonomous",False)
+            card["reviews"] = [dict(r) for r in fresh]
+            for r in fresh:
+                c.event("t3.card_issued", r["id"], binding=b["id"])
+            return {**scrub(card), "url": hub.t3.url}
         if operation == "summary":
-            return {**scrub(view(c, b, hub)), "url": hub.t3.url}
+            return {**scrub(view(c, b, hub)), **windows_access(hub), **review_hint(c, b), "autonomous":getattr(c.store,"autonomous",False),
+                    "url": hub.t3.url}
+    if operation in LOCAL_READ | LOCAL_WRITE:
+        require(
+            operation in auth["actions"],
+            "本地文件工具不在当前会话权限内",
+            "SCOPE_DENIED",
+        )
+        result = local_imports.execute(hub, auth, operation, a)
+        if operation == "local_import" and result.get("status") == "pending":
+            with hub.store.tx() as db:
+                result.update(review_hint(hub.sysctx(db, row["project"]), b))
+        return result
     if operation == "choices":
         require(role == "agent", "总管不能创建实验", "SCOPE_DENIED")
         action = "round.propose"
         with hub.store.tx() as db:
             c = Context(hub.store, db, row["project"], auth, uid("choices"))
             source = c.get(a["round"], "round", a["revision"])
-            require(source["idea"] == b["idea"] and source.get("candidates"), "不存在可选的方案")
+            require(
+                source["idea"] == b["idea"] and source.get("candidates"),
+                "不存在可选的方案",
+            )
             v = c.get(source["variant"], "variant")
-            require(source["commit"] == v["commit"], "代码已更新，需重新拟定方案", "STALE_REVISION")
+            require(
+                source["commit"] == v["commit"],
+                "代码已更新，需重新拟定方案",
+                "STALE_REVISION",
+            )
             choices = a["selected"]
             require(
                 isinstance(choices, list)
@@ -238,7 +335,15 @@ def execute(hub, req):
     result = hub.command(
         auth, dict(action=action, args=args, request_id=rid, project=row["project"])
     )
-    return {"action": action, "request_id": rid, "data": scrub(result), "url": hub.t3.url}
+    with hub.store.tx() as db:
+        hint = review_hint(hub.sysctx(db, row["project"]), b)
+    return {
+        **hint,
+        "action": action,
+        "request_id": rid,
+        "data": scrub(result),
+        "url": hub.t3.url,
+    }
 
 
 class Handler(socketserver.StreamRequestHandler):

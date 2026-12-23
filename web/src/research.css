@@ -201,6 +201,7 @@ button.yxDecision:hover {
 }
 .yxBudget {
   gap: 22px;
+  flex-wrap: wrap;
 }
 .yxBudget h2 {
   font-size: 30px;

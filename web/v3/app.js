@@ -367,11 +367,16 @@ const words = {
     sent: '已送达',
     closed: '已结束',
     credit: '追加额度',
+    probe_limit: '调整测算额度',
+    'probe.limit_changed': '测算额度已调整',
     link: '关联主会话',
     batch: '限定批次',
     control: '交互运行',
     policy: '资源策略',
     activation: '恢复想法',
+    local_import: '本地文件导入',
+    'local.imported': '本地快照已就绪',
+    'local.import_failed': '快照导入失败',
     't3.queued': '登记 T3 待审',
     't3.delivery': '同步 T3 待审',
     't3.refused': '拒绝不匹配的回复',
@@ -386,6 +391,10 @@ const words = {
     shelved: '已搁置',
     archived: '已归档',
     pending: '待审批',
+    authorized: '自主验证',
+    continuation: '有限续训',
+    direction: '方向变更',
+    space_wait: '等待空间',
     approved: '已批准',
     rejected: '已驳回',
     answered: '已回答',
@@ -931,8 +940,21 @@ function Decide({ d }) {
     return (React.createElement(Dialog, { title: item.title, sub: label(item.type) + ' · ' + label(item.status), wide: true, actions: pending(item) && React.createElement(T3Entry, null) },
         pending(item) && React.createElement(Note, null, "\u5728\u5DF2\u914D\u5BF9\u7684 T3 \u5BA2\u6237\u7AEF\u6838\u5B9E\u672C\u6B21\u8303\u56F4\u5E76\u4F5C\u51FA\u51B3\u5B9A\u3002\u666E\u901A\u804A\u5929\u4E0D\u4F1A\u89E6\u53D1\u6388\u6743\u3002"),
         item.type === 'reconstruction' && React.createElement(ReconstructionScope, { request: item }),
+        item.import_info && (React.createElement("div", { className: "source" },
+            React.createElement(Pair, { k: "Windows \u6765\u6E90", v: item.details.source }),
+            React.createElement(Pair, { k: "\u5BFC\u5165\u72B6\u6001", v: {
+                    ready: item.import_info.path?.startsWith('ref:') ? '只读引用就绪' : '快照可读',
+                    queued: '已批准，正在处理',
+                    unavailable: '恢复后需重新导入',
+                }[item.import_info.status] || label(item.import_info.status) }),
+            React.createElement(Pair, { k: "\u7EB3\u5165\u8303\u56F4", v: item.details.included + ' 个文件 · ' + item.details.bytes + ' 字节' }),
+            item.import_info.path && (React.createElement(Pair, { k: item.import_info.path.startsWith('ref:') ? '只读引用' : 'WSL 快照', v: React.createElement("code", null, item.import_info.path) })),
+            item.import_info.reason && React.createElement(Note, { tone: "warn" }, item.import_info.reason),
+            item.import_info.files.length > 0 && (React.createElement(Data, { title: "\u5168\u90E8\u6587\u4EF6\u3001\u6821\u9A8C\u503C\u4E0E\u6392\u9664\u539F\u56E0", data: item.import_info.files, open: true })))),
         candidates.length > 0 && (React.createElement(React.Fragment, null,
             React.createElement(Pair, { k: "\u51BB\u7ED3\u7248\u672C", v: item.details.commit.slice(0, 12) }),
+            item.details.input_refs && (React.createElement(Data, { title: "\u53EA\u8BFB\u5F15\u7528\u4E0E\u7248\u672C", data: item.details.input_refs, open: true })),
+            item.details.output_files && (React.createElement(Pair, { k: "\u72EC\u7ACB\u8F93\u51FA\u6587\u4EF6", v: item.details.output_files.join('、') })),
             React.createElement(Pair, { k: "\u603B\u9884\u7B97", v: item.details.seconds_budget + ' 秒' }),
             candidates.map((v, n) => (React.createElement("div", { key: n, className: "yxCandidate" },
                 React.createElement("b", null,
@@ -963,7 +985,7 @@ function Connect({ i = null, v = null }) {
             React.createElement(DesktopLink, { idea: i }),
             React.createElement(Pair, { k: "\u5F53\u524D\u4F1A\u8BDD", v: binding.thread }),
             React.createElement(Submit, { tone: "danger", onClick: () => act('session.unlink', { id: binding.id, revision: binding.revision }, '已解绑') }, "\u7ACB\u5373\u89E3\u7ED1"))),
-        binding?.mode === 't3' && i && !s.t3.wake && (React.createElement(React.Fragment, null,
+        binding?.mode === 't3' && i && !s.autonomous && !s.t3.wake && (React.createElement(React.Fragment, null,
             React.createElement("h3", null, "\u4EA4\u4E92\u671F\u95F4\u81EA\u52A8\u5524\u8D77"),
             React.createElement(Note, { tone: "warn" }, "\u53EF\u80FD\u4EA7\u751F\u6A21\u578B\u8D39\u7528\u3002\u4EC5\u5728\u6B64\u770B\u677F\u7684\u4EA4\u4E92\u6388\u6743\u6709\u6548\u65F6\u5524\u8D77 T3 Supervised \u4E3B\u4F1A\u8BDD\u3002\u7ED3\u675F\u4EA4\u4E92\u4F1A\u64A4\u9500\u5269\u4F59\u5524\u8D77\u6B21\u6570\u3002"),
             React.createElement("div", { className: "form2" },
@@ -1032,40 +1054,84 @@ function MeasureForm({ idea, variant }) {
                 !estimate.reliable ? ' · 样本不足，建议补测' : ''),
             React.createElement(Pair, { k: "\u6BCF\u4E2A Epoch", v: estimate.epoch_seconds + ' 秒' }),
             React.createElement(Pair, { k: "\u9884\u8BA1\u8017\u65F6", v: durationYX(estimate.wall_seconds) }),
-            React.createElement(Pair, { k: "\u603B GPU \u65F6", v: (estimate.gpu_seconds / 3600).toFixed(3) + ' 卡时' }),
+            React.createElement(Pair, { k: "\u9884\u8BA1\u7B97\u529B", v: gpuHours(estimate.gpu_hours ?? estimate.gpu_seconds / 3600) + ' GPU 小时' }),
             React.createElement(Pair, { k: "\u5EFA\u8BAE\u9884\u7559\uFF08\u542B 15% \u4F59\u91CF\uFF09", v: durationYX(estimate.suggested_seconds) })))));
+}
+function gpuHours(hours) {
+    return Number(hours.toFixed(6)).toString();
+}
+function ProbeLimitForm({ i, sim }) {
+    const { act } = ui();
+    const meter = sim ? i.sim_meter : i.meter;
+    const [hours, setHours] = state(Number(gpuHours(meter.total)));
+    const occupied = Math.round((meter.used + meter.reserved) * 3600);
+    const value = hours === null ? -1 : Math.floor(hours * 3600 + 1e-9);
+    const invalid = hours === null ||
+        !Number.isFinite(hours) ||
+        hours < 0 ||
+        hours > 1000000 ||
+        (value === 0 && hours > 0);
+    const below = value < occupied;
+    return (React.createElement(Dialog, { title: "\u8C03\u6574\u6D4B\u7B97\u989D\u5EA6", sub: i.name + (sim ? ' · 演练账户' : ' · 真实账户'), actions: React.createElement(Submit, { disabled: invalid || below || value === Math.round(meter.total * 3600), onClick: () => act('review.request', { kind: 'probe_limit', params: { idea: i.id, simulated: sim, hours, before: meter } }, '已提交到 T3，批准后更新总额度') }, "\u63D0\u4EA4 T3 \u5BA1\u6279") },
+        React.createElement(Pair, { k: "\u5F53\u524D\u603B\u989D\u5EA6", v: gpuHours(meter.total) + ' GPU 小时' }),
+        React.createElement(Num, { title: "\u65B0\u603B\u989D\u5EA6\uFF08GPU \u5C0F\u65F6\uFF09", value: hours, set: setHours, min: 0, max: 1000000, step: "any", hint: "\u53EF\u8F93\u5165\u5C0F\u6570\u3002\u65B0\u603B\u989D\u5305\u542B\u6B64\u524D\u8FFD\u52A0\u7684\u989D\u5EA6\uFF0C\u5DF2\u7528\u4E0E\u9884\u5360\u4E0D\u6E05\u96F6\u3002" }),
+        React.createElement("div", { className: "actions" }, [0.5, 1, 2, 4].map((n) => (React.createElement(B, { key: n, onClick: () => setHours(n) }, n === 1 ? '默认 1 小时' : n + ' 小时')))),
+        invalid ? (React.createElement(Note, { tone: "warn" }, "\u8BF7\u8F93\u5165\u6709\u6548\u7684\u975E\u8D1F\u5C0F\u65F6\u6570\u3002")) : below ? (React.createElement(Note, { tone: "warn" },
+            "\u65B0\u603B\u989D\u5EA6\u4E0D\u80FD\u4F4E\u4E8E\u5DF2\u7528\u548C\u9884\u5360\u5408\u8BA1\u7684 ",
+            gpuHours(occupied / 3600),
+            " GPU \u5C0F\u65F6\u3002")) : (React.createElement(Pair, { k: "\u6279\u51C6\u540E\u53EF\u7528", v: gpuHours((value - occupied) / 3600) + ' GPU 小时' })),
+        React.createElement(Note, null, "\u4EC5\u8C03\u6574\u6240\u9009 Idea \u7684\u6D4B\u7B97\u989D\u5EA6\uFF0C\u9700\u672C\u4EBA\u6279\u51C6\u3002\u4E0D\u4F1A\u542F\u52A8\u5B9E\u9A8C\u3002")));
 }
 function ExtendForm({ i, sim }) {
     const { act } = ui();
-    const [f, set, b] = useForm({ seconds: 60, reason: '' });
-    return (React.createElement(Dialog, { title: "\u7533\u8BF7\u8FFD\u52A0\u6D4B\u7B97\u989D\u5EA6", sub: i.name + (sim ? ' · 演练账户' : ' · 真实账户'), actions: React.createElement(Submit, { disabled: !f.reason.trim(), onClick: () => act('probe.extend', { idea: i.id, simulated: sim, ...f }, '已提交到 T3') }, "\u63D0\u4EA4 T3 \u5BA1\u6279") },
-        React.createElement(Num, { title: "\u8FFD\u52A0 GPU \u79D2", min: 1, max: 86400, ...b('seconds') }),
+    const [f, set, b] = useForm({ hours: 0.5, reason: '' });
+    return (React.createElement(Dialog, { title: "\u7533\u8BF7\u8FFD\u52A0\u6D4B\u7B97\u989D\u5EA6", sub: i.name + (sim ? ' · 演练账户' : ' · 真实账户'), actions: React.createElement(Submit, { disabled: !f.reason.trim() || !(f.hours >= 1 / 3600 && f.hours <= 24), onClick: () => act('probe.extend', { idea: i.id, simulated: sim, ...f }, '已提交到 T3') }, "\u63D0\u4EA4 T3 \u5BA1\u6279") },
+        React.createElement(Num, { title: "\u8FFD\u52A0\u989D\u5EA6\uFF08GPU \u5C0F\u65F6\uFF09", min: 0, max: 24, step: "any", hint: "\u5728\u5F53\u524D\u603B\u989D\u4E0A\u589E\u52A0\uFF0C\u5355\u6B21\u6700\u591A\u8FFD\u52A0 24 GPU \u5C0F\u65F6\u3002", ...b('hours') }),
         React.createElement(FieldInput, { title: "\u6D4B\u7B97\u4F9D\u636E\u548C\u8FFD\u52A0\u539F\u56E0", area: 3, ...b('reason') })));
+}
+function StorageReadout({ disk }) {
+    if (!disk || disk.unavailable)
+        return React.createElement(Note, null, "\u6682\u65F6\u65E0\u6CD5\u6838\u5B9E\u78C1\u76D8\u5BB9\u91CF\uFF0C\u7B49\u5F85\u91CD\u65B0\u91C7\u6837\u3002");
+    const gib = (bytes) => (bytes / 1073741824).toFixed(1) + ' GiB';
+    return React.createElement(React.Fragment, null,
+        React.createElement(Pair, { k: "\u6BCF\u4E2A Idea \u521D\u59CB\u8BA1\u5212", v: "100 GB \u00B7 \u6309\u9700\u8FFD\u52A0" }),
+        React.createElement(Pair, { k: "\u9879\u76EE\u548C\u6D4B\u8BD5\u5171\u7528", v: disk.limit == null ? "按实际空间分配" : gib(disk.limit) }),
+        disk.windows_drive && React.createElement(Pair, { k: disk.windows_drive + ' 所在盘空闲', v: gib(disk.windows_free) }),
+        React.createElement(Pair, { k: "WSL \u6587\u4EF6\u7CFB\u7EDF\u7A7A\u95F2", v: gib(disk.wsl_free) }),
+        React.createElement(Pair, { k: "\u4FDD\u7559\u7A7A\u95F4", v: gib(disk.reserve) }),
+        React.createElement(Pair, { k: "\u5F53\u524D\u53EF\u65B0\u589E", v: gib(disk.remaining) }),
+        React.createElement("small", null, "WSL \u4F4D\u4E8E Windows \u78C1\u76D8\u5185\uFF0C\u4E24\u5904\u7A7A\u95F2\u7A7A\u95F4\u4E0D\u80FD\u76F8\u52A0\u3002"));
 }
 function ResearchCompute() {
     const { p, s, open, go } = ui();
     const [id, pick] = state(''), [kind, toggle] = state('real');
+    const [variant, choose] = state('');
     const i = named(s.idea, id) || s.idea[0];
     if (!i)
-        return (React.createElement(Empty, { icon: "chip", title: "\u5C1A\u65E0\u53EF\u6D4B\u7B97\u7684\u60F3\u6CD5", sub: "\u6BCF\u4E2A\u60F3\u6CD5\u6709\u72EC\u7ACB\u7684 600 GPU \u79D2\u6D4B\u7B97\u989D\u5EA6\u3002" },
+        return (React.createElement(Empty, { icon: "chip", title: "\u5C1A\u65E0\u53EF\u6D4B\u7B97\u7684\u60F3\u6CD5", sub: "\u9009\u62E9\u5DF2\u767B\u8BB0\u7684\u7814\u7A76\u65B9\u5411\u67E5\u770B\u7528\u91CF\u3002" },
             React.createElement(B, { onClick: () => go('graph') }, "\u67E5\u770B\u60F3\u6CD5")));
-    const sim = kind === 'sim', meter = sim ? i.sim_meter : i.meter;
+    const sim = p.fixture && kind === 'sim', meter = sim ? i.sim_meter : i.meter;
+    if (meter?.unit !== 'GPU 小时')
+        return React.createElement(Note, null, "\u6B63\u5728\u66F4\u65B0\u6D4B\u7B97\u989D\u5EA6\uFF0C\u8BF7\u5728\u670D\u52A1\u91CD\u542F\u540E\u5237\u65B0\u770B\u677F\u3002");
     const records = s.probe.filter((x) => x.idea === i.id && x.simulated === sim).reverse();
     const jobs = s.wake.filter((x) => x.idea === i.id).reverse();
     const vars = s.variant.filter((v) => v.idea === i.id);
-    const total = meter.base + meter.added;
-    const [variant, choose] = state('');
+    const total = meter.total;
     const v = named(vars, variant) || vars[0];
     const latest = records.find((r) => r.estimate)?.estimate;
-    const ratio = Math.floor((meter.remaining / total) * 100);
+    const ratio = total > 0 ? Math.floor((meter.remaining / total) * 100 + 1e-9) : 0;
+    const change = s.decision.find((d) => d.type === 'probe_limit' && d.idea === i.id && d.details.simulated === sim && pending(d));
     return (React.createElement(React.Fragment, null,
-        React.createElement(Head, { title: "\u7B97\u529B\u4E0E\u8C03\u5EA6", sub: "\u6D4B\u7B97\u6309 GPU \u79D2\u7D2F\u8BA1\u3002\u4E00\u4E2A\u60F3\u6CD5\u7684\u6240\u6709\u65B9\u6848\u5171\u4EAB\u4F59\u989D\uFF0C\u6362\u4F1A\u8BDD\u4E0D\u4F1A\u91CD\u7F6E\u3002" }, p.fixture && (React.createElement(Switch, { value: kind, set: toggle, items: [
+        React.createElement(Head, { title: "\u7B97\u529B\u4E0E\u8C03\u5EA6", sub: s.autonomous ? "每个 Idea 共 8 GPU 小时，训练、推理和评估共用。只在任务结束并确认释放后换卡。" : "每个 Idea 默认 1 GPU 小时。所有方案共享余额，换会话不会重置。" }, p.fixture && (React.createElement(Switch, { value: kind, set: toggle, items: [
                 ['real', '真实账户'],
                 ['sim', '合成演练'],
             ] }))),
         React.createElement("div", { className: "yxLayout" },
             React.createElement("div", { className: "stack" },
-                React.createElement(Panel, { title: "\u60F3\u6CD5\u6D4B\u7B97\u989D\u5EA6", action: React.createElement(B, { icon: "plus", onClick: () => open(React.createElement(ExtendForm, { i: i, sim: sim })) }, "\u7533\u8BF7\u8FFD\u52A0") },
+                React.createElement(Panel, { title: s.autonomous ? "本机验证累计额度" : "想法测算额度", action: !s.autonomous &&
+                        React.createElement("div", { className: "actions" },
+                            React.createElement(B, { icon: "tune", tone: "primary", onClick: () => open(React.createElement(ProbeLimitForm, { i: i, sim: sim })) }, "\u8C03\u6574\u989D\u5EA6"),
+                            React.createElement(B, { icon: "plus", onClick: () => open(React.createElement(ExtendForm, { i: i, sim: sim })) }, "\u7533\u8BF7\u8FFD\u52A0")) },
                     React.createElement("div", { className: "padded detailStack" },
                         React.createElement(Select, { title: "\u7814\u7A76\u60F3\u6CD5", value: i.id, set: pick, options: s.idea.map((x) => [x.id, x.name]) }),
                         React.createElement("div", { className: 'yxBudget ' + (sim ? 'isDemo' : '') },
@@ -1076,28 +1142,40 @@ function ResearchCompute() {
                             React.createElement("div", null,
                                 React.createElement("small", null,
                                     sim ? '演练余额' : '可用额度',
-                                    " \u00B7 GPU \u79D2"),
+                                    " \u00B7 GPU \u5C0F\u65F6"),
                                 React.createElement("h2", null,
-                                    meter.remaining,
+                                    gpuHours(meter.remaining),
                                     " ",
                                     React.createElement("em", null,
                                         "/ ",
-                                        total)),
+                                        gpuHours(total))),
                                 React.createElement("small", null,
                                     "\u5DF2\u7528 ",
-                                    meter.used,
+                                    gpuHours(meter.used),
                                     "\u3000\u9884\u5360 ",
-                                    meter.reserved,
-                                    "\u3000\u8FFD\u52A0 ",
-                                    meter.added))),
+                                    gpuHours(meter.reserved),
+                                    "\u3000\u8FFD\u52A0",
+                                    ' ',
+                                    gpuHours(meter.added)))),
+                        change && (React.createElement(Note, null,
+                            "\u8C03\u6574\u81F3 ",
+                            gpuHours(change.details.hours),
+                            " GPU \u5C0F\u65F6\u7684\u7533\u8BF7\u5F85\u5BA1\u3002\u6279\u51C6\u524D\u6CBF\u7528\u5F53\u524D\u989D\u5EA6\u3002")),
                         v && (React.createElement(React.Fragment, null,
                             React.createElement(Select, { title: "\u4EE3\u7801\u65B9\u6848", value: v.id, set: choose, options: vars.map((x) => [x.id, x.name]) }),
                             React.createElement("div", { className: "actions" },
                                 React.createElement(B, { tone: "primary", icon: "chip", onClick: () => open(React.createElement(MeasureForm, { idea: i, variant: v })) }, "\u8BA1\u7B97\u8BAD\u7EC3\u9884\u7B97"),
                                 React.createElement(B, { onClick: () => open(React.createElement(Connect, { i: i, v: v })) }, "\u4E3B\u4F1A\u8BDD")))),
+                        s.autonomous && React.createElement(React.Fragment, null,
+                            React.createElement(StorageReadout, { disk: s.validation_policy.disk }),
+                            React.createElement(Pair, { k: "API \u8D39\u7528", v: "\u4E0D\u9650\u65E5\u989D\u548C\u9636\u6BB5\u989D\u5EA6 \u00B7 \u65E0\u9700\u81EA\u52A8\u5BF9\u8D26" }),
+                            React.createElement(Data, { title: "\u672C Idea \u5206\u9636\u6BB5\u8D39\u7528\u8BB0\u5F55", data: s.validation.filter(x => x.idea === i.id && x.category === 'cost') }),
+                            React.createElement(Pair, { k: "\u7EED\u8BAD\u5DF2\u7528 / \u9884\u5360", v: gpuHours(meter.extension_used || 0) + " / " + gpuHours(meter.extension_reserved || 0) + " GPU 小时" }),
+                            React.createElement(Pair, { k: "GPU \u7B49\u5F85", v: s.task.filter(t => t.idea === i.id && t.device === "gpu" && t.status === "queued").length + " 项" }),
+                            React.createElement(Data, { title: "GPU \u6267\u884C\u4E0E\u7B49\u5F85\u8BB0\u5F55", data: s.gpu_job.filter(x => x.idea === i.id) })),
                         React.createElement(Note, null, sim
                             ? '演练使用手工测量样本，只用于核对计费和估算。'
-                            : '真实 GPU 执行尚未开放。单卡测算 10 分钟或双卡同时测算 5 分钟用完基础额度。'))),
+                            : s.validation_policy?.gpu_live ? '已开启单卡训练、推理和评估。排队不扣时。额度用尽后须核对续训证据。' : '当前环境未开通 GPU 执行。'))),
                 React.createElement(Panel, { title: "\u6D4B\u7B97\u8BB0\u5F55", sub: sim ? '独立演练账户' : '仅显示监护进程确认的记录' }, records.length ? (records.map((x) => (React.createElement("button", { className: "yxDecision", key: x.id, onClick: () => open(React.createElement(Detail, { title: "\u5B8C\u6574\u6D4B\u7B97\u8BB0\u5F55", data: x })) },
                     React.createElement("div", null,
                         React.createElement("b", null, lookup(vars, x.variant)),
@@ -1108,15 +1186,15 @@ function ResearchCompute() {
                             " \u5361 \u00B7 ",
                             x.estimate?.basis || x.status)),
                     React.createElement("span", null,
-                        x.charged,
-                        " GPU \u79D2 ",
+                        gpuHours(x.charged / 3600),
+                        " GPU \u5C0F\u65F6 ",
                         React.createElement(Icon, { name: "right" })))))) : (React.createElement(Empty, { icon: "clock", title: "\u6682\u65E0\u6D4B\u7B97\u8BB0\u5F55", sub: p.fixture && !sim ? '可切换到合成演练查看模拟测算。' : '记录将按时间倒序显示。' })))),
             React.createElement("div", { className: "stack" },
                 latest && (React.createElement(Panel, { title: "\u6700\u8FD1\u4E00\u6B21\u4F30\u7B97" },
                     React.createElement("div", { className: "padded" },
                         React.createElement(Pair, { k: "\u6BCF\u8F6E\u8BAD\u7EC3", v: durationYX(latest.epoch_seconds) }),
                         React.createElement(Pair, { k: "\u9884\u8BA1\u65F6\u957F", v: durationYX(latest.wall_seconds) }),
-                        React.createElement(Pair, { k: "GPU \u5361\u65F6", v: (latest.gpu_seconds / 3600).toFixed(3) }),
+                        React.createElement(Pair, { k: "\u9884\u8BA1\u7B97\u529B", v: gpuHours(latest.gpu_hours ?? latest.gpu_seconds / 3600) + ' GPU 小时' }),
                         React.createElement(Pair, { k: "\u5CF0\u503C\u663E\u5B58", v: latest.peak_mib + ' MiB' })))),
                 React.createElement(Panel, { title: "\u4E3B\u4F1A\u8BDD\u8C03\u5EA6", sub: s.t3.provider || '尚未连接 T3' }, jobs.length ? (jobs.map((x) => (React.createElement("div", { className: "yxDecision", key: x.id },
                     React.createElement("div", null,
@@ -1247,6 +1325,116 @@ function PhoneApproval() {
                         setFeedback('');
                     } }, "\u6388\u6743\u6B64\u624B\u673A")),
                 (device.paired || device.enabled) && (React.createElement(B, { tone: "dangerSoft", disabled: disabled, onClick: () => perform('revoke') }, "\u64A4\u9500\u624B\u673A\u6388\u6743")))))));
+}
+function ProviderPresets() {
+    const { busy, run } = ui();
+    const [data, setData] = state(null);
+    const [form, setForm] = state(null);
+    const [issue, setIssue] = state('');
+    const [message, setMessage] = state('');
+    const [remove, setRemove] = state('');
+    const api = '/api/t3/presets';
+    effect(() => {
+        let current = true;
+        request(api, { action: 'list' })
+            .then((value) => {
+            if (current)
+                setData(value);
+        })
+            .catch((e) => {
+            if (current)
+                setIssue(e.message);
+        });
+        return () => {
+            current = false;
+        };
+    }, []);
+    const original = data?.items.find((x) => x.id === form?.id);
+    const changed = original && original.url !== form.url.trim().replace(/\/+$/, '');
+    const editingActive = !!original && data.active === form.id;
+    function edit(row) {
+        setForm({ id: '', name: '', url: '', model: '', ...row, key: '' });
+        setRemove('');
+        setIssue('');
+        setMessage('');
+    }
+    function commit(action, id, activate = false) {
+        return run(async () => {
+            setIssue('');
+            setMessage(activate ? '正在切换，等待 Linux T3 重新连接…' : '');
+            try {
+                const updated = await request(api, {
+                    ...(action === 'save' ? form : {}),
+                    action,
+                    id,
+                    activate,
+                    revision: data.revision,
+                });
+                setData(updated);
+                setForm(null);
+                setRemove('');
+                setMessage(activate
+                    ? '已切换，Linux T3 已重新连接。'
+                    : action === 'delete'
+                        ? '预设已删除。'
+                        : '预设已保存。');
+            }
+            catch (e) {
+                setMessage('');
+                setIssue(e.message);
+            }
+        });
+    }
+    const valid = form &&
+        form.name.trim() &&
+        form.model.trim() &&
+        form.url.trim() &&
+        (form.key.trim() || (original && !changed));
+    return (React.createElement(Dialog, { title: "\u4F9B\u5E94\u5546\u9884\u8BBE", sub: "\u7814\u5E8F\u79D1\u7814 \u00B7 Linux T3 \u00B7 Codex", wide: true },
+        React.createElement("div", { className: "yxPresets" },
+            issue && (React.createElement("div", { role: "alert" },
+                React.createElement(Note, { tone: "warn" }, issue))),
+            message && (React.createElement("div", { role: "status", className: "yxPresetMessage" }, message)),
+            !data && !issue && React.createElement("p", null, "\u6B63\u5728\u8BFB\u53D6\u9884\u8BBE\u2026"),
+            data && !form && (React.createElement(React.Fragment, null,
+                React.createElement("div", { className: "yxPresetBar" },
+                    React.createElement("strong", null,
+                        "\u5DF2\u4FDD\u5B58\u7684\u8FDE\u63A5 \u00B7 ",
+                        data.items.length),
+                    React.createElement(B, { tone: "primary", icon: "plus", disabled: busy, onClick: () => edit() }, "\u65B0\u589E\u9884\u8BBE")),
+                data.items.length === 0 && React.createElement("p", null, "\u6DFB\u52A0\u7B2C\u4E00\u4E2A\u652F\u6301 Responses API \u7684\u4F9B\u5E94\u5546\u3002"),
+                data.items.map((x) => {
+                    const active = x.id === data.active;
+                    return (React.createElement("div", { key: x.id, className: 'yxPresetRow' + (active ? ' isActive' : '') },
+                        React.createElement("div", null,
+                            React.createElement("strong", null, x.name),
+                            active && React.createElement("span", { className: "yxPresetBadge" }, "\u4F7F\u7528\u4E2D"),
+                            React.createElement("p", null, x.model),
+                            React.createElement("small", null, x.url)),
+                        React.createElement("div", { className: "yxPresetActions" }, remove === x.id ? (React.createElement(React.Fragment, null,
+                            React.createElement(B, { disabled: busy, onClick: () => setRemove('') }, "\u53D6\u6D88"),
+                            React.createElement(B, { disabled: busy, tone: "danger", onClick: () => commit('delete', x.id) }, "\u786E\u8BA4\u5220\u9664"))) : (React.createElement(React.Fragment, null,
+                            !active && (React.createElement(B, { disabled: busy, tone: "primary", onClick: () => commit('use', x.id, true) }, "\u5207\u6362")),
+                            React.createElement(B, { disabled: busy, onClick: () => edit(x) }, "\u7F16\u8F91"),
+                            !active && (React.createElement(B, { disabled: busy, tone: "dangerSoft", onClick: () => setRemove(x.id) }, "\u5220\u9664")))))));
+                }),
+                React.createElement("p", { className: "yxPresetHint" }, "\u5207\u6362\u4F1A\u77ED\u6682\u91CD\u542F Linux T3\uFF0C\u5F71\u54CD\u6B64\u73AF\u5883\u7684\u5168\u90E8\u9879\u76EE\u3002\u5DF2\u6709\u4F1A\u8BDD\u53EF\u80FD\u4FDD\u7559\u539F\u6A21\u578B\uFF0C\u8BF7\u5728 T3 \u6838\u5BF9\u3002\u540E\u7EED\u6D88\u606F\u548C\u4E0A\u4E0B\u6587\u5C06\u53D1\u9001\u7ED9\u9009\u4E2D\u7684\u4F9B\u5E94\u5546\u3002"))),
+            form && (React.createElement(React.Fragment, null,
+                React.createElement("div", { className: "yxPresetBar" },
+                    React.createElement("strong", null, original ? '编辑预设' : '新增预设'),
+                    React.createElement(B, { disabled: busy, icon: "back", onClick: () => {
+                            setForm(null);
+                            setIssue('');
+                        } }, "\u8FD4\u56DE\u5217\u8868")),
+                React.createElement(FieldInput, { title: "\u9884\u8BBE\u540D\u79F0", maxLength: 60, placeholder: "\u4F8B\u5982 \u5B9E\u9A8C\u5BA4\u7F51\u5173", disabled: busy, value: form.name, set: (name) => setForm({ ...form, name }) }),
+                React.createElement(FieldInput, { title: "\u63A5\u53E3\u5730\u5740 \u00B7 Base URL", autoComplete: "off", placeholder: "https://api.openai.com/v1", hint: "\u4F7F\u7528\u517C\u5BB9 Responses API \u7684\u57FA\u7840\u5730\u5740\u3002\u8FDC\u7A0B\u4F7F\u7528 HTTPS\uFF0C\u672C\u673A\u53EF\u7528 HTTP\u3002", disabled: busy, value: form.url, set: (url) => setForm({ ...form, url }) }),
+                React.createElement(FieldInput, { title: "\u9ED8\u8BA4\u6A21\u578B ID", autoComplete: "off", placeholder: "\u586B\u5199\u4F9B\u5E94\u5546\u63D0\u4F9B\u7684\u6A21\u578B ID", disabled: busy, value: form.model, set: (model) => setForm({ ...form, model }) }),
+                React.createElement(FieldInput, { title: "API Key", autoComplete: "new-password", type: "password", spellCheck: false, placeholder: original && !changed ? '已保存，留空沿用现有密钥' : '输入 API Key', hint: "\u5BC6\u94A5\u4FDD\u5B58\u5728 WSL \u5F53\u524D\u7528\u6237\u7684\u79C1\u6709\u6587\u4EF6\u4E2D\uFF0C\u7F51\u9875\u4E0D\u56DE\u663E\u5DF2\u4FDD\u5B58\u7684\u5BC6\u94A5\u3002", disabled: busy, value: form.key, set: (key) => setForm({ ...form, key }) }),
+                changed && React.createElement(Note, { tone: "warn" }, "\u66F4\u6362\u5730\u5740\u987B\u91CD\u65B0\u8F93\u5165\u5BC6\u94A5\uFF0C\u539F\u5730\u5740\u7684\u9644\u52A0\u8BF7\u6C42\u5934\u4E0D\u4F1A\u5E26\u8FC7\u53BB\u3002"),
+                editingActive && React.createElement(Note, { tone: "warn" }, "\u4FDD\u5B58\u5C06\u66F4\u65B0\u5F53\u524D\u8FDE\u63A5\u5E76\u77ED\u6682\u91CD\u542F Linux T3\u3002"),
+                React.createElement("div", { className: "yxPresetActions" },
+                    !editingActive && (React.createElement(B, { disabled: busy || !valid, onClick: () => commit('save', form.id) }, "\u4EC5\u4FDD\u5B58")),
+                    React.createElement(B, { tone: "primary", disabled: busy || !valid, onClick: () => commit('save', form.id, true) }, editingActive ? '保存并应用' : '保存并切换')))))));
 }
 function Comparison() {
     const { s, open } = ui();
@@ -1593,6 +1781,9 @@ function App() {
                         React.createElement(Icon, { name: "right", size: 14 }),
                         React.createElement("strong", null, nav.find((x) => x[0] === page)[1])),
                     React.createElement(T3Entry, { compact: true }),
+                    s.t3.presets && (React.createElement("button", { className: "yxPresetEntry", title: "Linux T3 \u4F9B\u5E94\u5546\u4E0E\u5BC6\u94A5", "aria-label": "\u4F9B\u5E94\u5546\u9884\u8BBE", onClick: () => open(React.createElement(ProviderPresets, null)) },
+                        React.createElement(Icon, { name: "tune", size: 16 }),
+                        React.createElement("span", null, "\u4F9B\u5E94\u5546\u9884\u8BBE"))),
                     s.mobile?.available && (React.createElement("button", { className: "yxPhoneEntry", "aria-label": "\u624B\u673A\u5BA1\u6279", title: "\u624B\u673A\u5BA1\u6279", onClick: () => open(React.createElement(PhoneApproval, null)) },
                         React.createElement(PhoneIcon, null),
                         React.createElement("span", null, "\u624B\u673A\u5BA1\u6279"))),
@@ -1760,22 +1951,22 @@ function SystemHealth() {
         React.createElement(Pair, { k: "\u672A\u77E5\u5360\u7528", v: s.resources.unknown + ' 路' }),
         React.createElement(Pair, { k: "CPU", v: h.cpu ? '隔离检查通过' : '不可用' }),
         React.createElement(Pair, { k: "GPU", v: h.gpu?.name || '未知' }),
-        React.createElement(Pair, { k: "\u81EA\u52A8\u8BAD\u7EC3", v: "\u5173\u95ED \u00B7 \u8BBE\u5907\u6388\u6743\u672A\u901A\u8FC7\u5B8C\u6574\u9A8C\u6536" }),
+        React.createElement(Pair, { k: "\u81EA\u52A8\u8BAD\u7EC3", v: s.validation_policy?.gpu_live ? "已启用 · 单卡串行" : "关闭 · 未核实受管设备" }),
         React.createElement(Pair, { k: "\u4E2A\u4EBA\u77E5\u8BC6\u5E93", v: h.knowledge?.state || '未刷新' }),
         React.createElement(Pair, { k: "\u76D1\u6D4B\u4E8E", v: date(h.updated, true) }),
-        React.createElement(Note, null, "\u5173\u95ED\u6D4F\u89C8\u5668\u540E\uFF0C\u4EA4\u4E92\u4EFB\u52A1\u5728\u6388\u6743\u5BBD\u9650\u7ED3\u675F\u65F6\u505C\u6B62\u3002\u53EA\u6709\u663E\u5F0F\u6279\u51C6\u7684\u9694\u79BB\u6837\u4F8B\u6279\u6B21\u53EF\u4EE5\u7EE7\u7EED\u3002\u9000\u51FA\u6574\u4E2A\u670D\u52A1\u8BF7\u4F7F\u7528\u672C\u5730\u505C\u6B62\u5165\u53E3\u3002")));
+        React.createElement(Note, null, s.autonomous ? '关闭浏览器不停止自主任务。暂停项目会停止当前受管 GPU 作业，保留已写入的检查点。' : '交互任务在授权宽限结束时停止。退出整个服务请使用本地停止入口。')));
 }
 function Control() {
     const { p, s, act, confirm } = ui(), on = s.my_control > s.now, batch = s.batch.some((b) => b.status === 'active');
     const ask = (scope) => confirm(scope === 'pause' ? '暂停新派发' : scope === 'resume' ? '恢复项目' : '停止当前项目', scope === 'pause'
-        ? '已运行任务继续，暂停接收新的执行任务。'
+        ? s.autonomous ? '暂停派发、受管 CPU 执行与新模型唤起。' : '已运行任务继续，暂停接收新的执行任务。'
         : scope === 'resume'
             ? '允许项目重新排队。已取消的任务不会重启。'
             : '停止派发，撤销访问授权并通知本项目的受管进程退出。', () => act('run.stop', { scope, revision: p.revision }, '已更新项目控制状态'), scope === 'pause' ? '暂停派发' : scope === 'resume' ? '恢复' : '停止', scope === 'project');
     return (React.createElement("div", { className: "actions" },
         React.createElement(B, { icon: p.paused ? 'play' : 'pause', onClick: () => ask(p.paused ? 'resume' : 'pause') }, p.paused ? '恢复项目' : '暂停派发'),
         !p.stopped && React.createElement(Tool, { icon: "stop", title: "\u505C\u6B62\u9879\u76EE", onClick: () => ask('project') }),
-        !p.stopped && !batch && (React.createElement(Submit, { tone: on ? 'soft' : 'primary', icon: on ? 'check' : 'play', onClick: () => on
+        !s.autonomous && !p.stopped && !batch && (React.createElement(Submit, { tone: on ? 'soft' : 'primary', icon: on ? 'check' : 'play', onClick: () => on
                 ? act('control.end', {}, '已结束当前交互授权')
                 : act('review.request', { kind: 'control' }, '已提交至 T3，请确认授权范围') }, on ? '结束交互' : '申请交互运行'))));
 }
@@ -1809,15 +2000,15 @@ function InfoGPU() {
             React.createElement("div", { className: "resourceLine" },
                 React.createElement(StatusLine, { value: s.resources.active + ' / 15', label: "\u53D7\u63A7 API \u5728\u9014", good: false }),
                 React.createElement("p", null, "\u5C40\u90E8\u8BA1\u6570\uFF0C\u5168\u5C40\u672A\u77E5")),
-            React.createElement(StatusLine, { value: "\u5173\u95ED", label: "GPU \u81EA\u52A8\u8BAD\u7EC3", good: false }),
-            React.createElement("p", null, "\u7F3A\u5C11\u5B8C\u6574\u8BBE\u5907\u51C6\u5165\u4E0E\u9884\u7B97\u6388\u6743"))));
+            React.createElement(StatusLine, { value: s.validation_policy?.gpu_live ? "已启用" : "关闭", label: "GPU \u81EA\u52A8\u8BAD\u7EC3", good: s.validation_policy?.gpu_live }),
+            React.createElement("p", null, s.validation_policy?.gpu_live ? "当前任务结束并释放后切换 Idea" : "未核实受管设备或运行环境"))));
 }
 function Home() {
     const { s, p, open, go, act, confirm, run, call } = ui(), running = s.task.filter(active), waiting = s.decision.filter(pending), batch = s.batch.find((b) => b.status === 'active');
     const c = s.idea.filter((i) => i.status === 'active').length;
     return (React.createElement(React.Fragment, null,
         React.createElement("div", { className: "overline" },
-            React.createElement("span", { className: 'led ' + (!p.paused && (batch || s.control_until > s.now) ? 'ok' : '') }),
+            React.createElement("span", { className: 'led ' + (!p.paused && (s.autonomous || batch || s.control_until > s.now) ? 'ok' : '') }),
             p.stopped
                 ? '项目已停止'
                 : p.paused
@@ -1826,7 +2017,7 @@ function Home() {
                         ? '已授权批次'
                         : s.control_until > s.now
                             ? '交互授权中'
-                            : '交互模式 · 等待授权',
+                            : s.autonomous ? '方向内自主验证' : '交互模式 · 等待授权',
             p.fixture && React.createElement(Tag, { tone: "amber" }, "\u5408\u6210\u6837\u4F8B")),
         React.createElement(Head, { title: p.name, sub: p.goal },
             React.createElement(Control, null)),
@@ -1841,6 +2032,16 @@ function Home() {
                     waiting.filter((x) => x.type === 'question').length +
                     ' 个问题', onClick: () => go('inbox') }),
             React.createElement(Metric, { icon: "work", title: "\u53EF\u8FD0\u884C\u5DE5\u7A0B", value: s.work.filter((w) => w.status === 'runnable').length, unit: '/ ' + s.work.length, desc: s.work.filter((w) => w.status === 'planned').length + ' 份计划待集成', onClick: () => go('work') })),
+        s.autonomous && React.createElement(Panel, { title: "\u81EA\u4E3B\u9A8C\u8BC1", sub: "\u65B9\u5411\u548C\u786C\u6027\u8981\u6C42\u7531\u4F60\u51B3\u5B9A\u3002\u9636\u6BB5\u3001\u6838\u9A8C\u3001\u91CD\u9009\u548C\u4FEE\u590D\u91CD\u8DD1\u81EA\u52A8\u8C03\u5EA6\u3002", action: React.createElement(B, { onClick: () => act('run.stop', { scope: 'pause_all' }, '已暂停所有项目') }, "\u5168\u5C40\u6682\u505C") },
+            React.createElement("div", { className: "padded detailStack" },
+                (s.validation_policy.load?.scopes || []).map(x => React.createElement(Pair, { key: x.scope, k: x.scope, v: 'CPU ' + x.cpu + '%　内存 ' + x.memory + '%　·　各限 80%' })),
+                !s.validation_policy.load && React.createElement(Note, null, "\u6B63\u5728\u7B49\u5F85\u4E3B\u673A\u8D1F\u8F7D\u91C7\u6837\uFF0C\u6682\u505C\u65B0\u6D3E\u53D1"),
+                React.createElement(Pair, { k: "\u8D44\u6E90\u89C4\u5219", v: "CPU \u5355\u6B21\u6700\u957F 2 \u5C0F\u65F6 \u00B7 \u6BCF Idea \u5171 8 GPU \u5C0F\u65F6 \u00B7 API \u8D39\u7528\u4E0D\u9650\u989D" }),
+                React.createElement(Pair, { k: "\u663E\u5361\u6267\u884C", v: s.validation_policy.gpu_live ? s.validation_policy.gpu_name + " · 训练和推理自动排队" : s.validation_policy.gpu_missing.join("、") }),
+                s.gpu_job.filter(j => !j.simulated && j.status !== "closed").map(j => React.createElement(Pair, { key: j.id, k: lookup(s.idea, j.idea), v: j.status === "releasing" ? "正在核实显卡释放" : "占用 " + j.charged + " 秒 · " + (j.deadline ? "最晚 " + date(j.deadline) : "准备启动") })),
+                !!s.notifications.length && React.createElement("h3", null, "\u901A\u77E5 \u00B7 \u65E0\u9700\u5BA1\u6279"),
+                [...s.notifications].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 6).map(n => React.createElement(Pair, { key: n.id, k: lookup(s.idea, n.idea) || '项目', v: n.message })),
+                React.createElement(Data, { title: "\u9636\u6BB5\u8BB0\u5F55\u3001\u9884\u7B97\u53D8\u66F4\u4E0E\u4EA4\u4ED8", data: [...s.validation, ...s.allocation, ...s.notifications] }))),
         React.createElement(ResearchBar, null),
         React.createElement(DesktopConversations, null),
         React.createElement("div", { className: "columns" },
@@ -1880,7 +2081,7 @@ function Home() {
                         React.createElement(Pair, { k: "\u590D\u73B0", v: React.createElement(Tag, { s: p.reproduction }) }),
                         p.paper && React.createElement("p", { className: "blockText" }, p.paper),
                         p.original && ['skipped', 'not_started', 'blocked'].includes(p.reproduction) && (React.createElement("div", { className: "actions" },
-                            React.createElement(B, { onClick: () => confirm('准备复现分支', '从只读原版另建方案。完成准备后仍需提交并批准实验轮次。', () => act('reproduction.set', { revision: p.revision, status: 'prepare' }, '已有独立复现分支', () => go('graph'))) }, "\u51C6\u5907\u590D\u73B0"),
+                            React.createElement(B, { onClick: () => confirm('准备复现分支', '从只读原版另建方案。完成准备后按当前规则调度实验。', () => act('reproduction.set', { revision: p.revision, status: 'prepare' }, '已有独立复现分支', () => go('graph'))) }, "\u51C6\u5907\u590D\u73B0"),
                             p.reproduction !== 'skipped' && (React.createElement(Submit, { tone: "link", onClick: () => act('reproduction.set', { revision: p.revision, status: 'skipped' }) }, "\u8DF3\u8FC7")))),
                         p.replication_result && React.createElement(Data, { title: "\u590D\u73B0\u56DE\u6267", data: p.replication_result }))),
                 React.createElement(InfoGPU, null)))));
@@ -2529,14 +2730,14 @@ function ReconstructionResults() {
                             !review &&
                                 !outdated &&
                                 !v.protected &&
-                                ['ready', 'blocked'].includes(v.status) && (React.createElement(Submit, { tone: "soft", onClick: () => act('reconstruction.review', { id: v.id, revision: v.revision }, '已重新提交到 T3') }, "\u91CD\u65B0\u63D0\u4EA4\u9A8C\u6536")))));
+                                ['ready', 'blocked'].includes(v.status) && (React.createElement(Submit, { tone: "soft", onClick: () => act('reconstruction.review', { id: v.id, revision: v.revision, request_cleanup: true }, '已重新提交到 T3') }, s.autonomous ? '单独申请清理旧版' : '重新提交验收')))));
                 })));
             })),
         React.createElement(Panel, { title: "\u4F55\u65F6\u6E05\u7406\u65E7\u7ED3\u679C" },
             React.createElement("div", { className: "padded detailStack" },
                 React.createElement("p", null, "1. \u5206\u914D\u76EE\u5F55\uFF0C\u5728\u539F\u6A21\u578B\u73AF\u5883\u4E2D\u6309\u793A\u4F8B\u8FD0\u884C\u91CD\u5EFA\u3002\u53D7\u7BA1 CPU \u5B9E\u9A8C\u53EF\u5728\u63D0\u6848\u4E2D\u6307\u5B9A\u7ED3\u679C\u6587\u4EF6\u3002"),
                 React.createElement("p", null, "2. \u8FD0\u884C\u6210\u529F\u540E\u67E5\u770B\u65B0\u7248\u6587\u4EF6\uFF0C\u6838\u5BF9\u6548\u679C\u548C\u65E7\u7248\u6E05\u5355\u3002"),
-                React.createElement("p", null, "3. \u5728 T3 \u786E\u8BA4\u53EF\u7528\uFF0C\u7814\u5E8F\u590D\u6838\u6587\u4EF6\u540E\u6E05\u7406\u540C\u7EC4\u65E7\u7ED3\u679C\u3002"),
+                React.createElement("p", null, "3. \u81EA\u4E3B\u9A8C\u8BC1\u4EA4\u4ED8\u4E0D\u5220\u9664\u5386\u53F2\u6210\u679C\u3002\u53EA\u6709\u53E6\u884C\u53D1\u8D77\u6E05\u7406\u5E76\u5728 T3 \u786E\u8BA4\u5220\u9664\u8303\u56F4\u540E\uFF0C\u624D\u4F1A\u6E05\u7406\u65E7\u6587\u4EF6\u3002"),
                 React.createElement(Note, null, "\u5931\u8D25\u3001\u6682\u4E0D\u91C7\u7528\u6216\u672A\u786E\u8BA4\u65F6\u4FDD\u7559\u65E7\u7ED3\u679C\u3002\u6A21\u578B\u6743\u91CD\u3001\u914D\u7F6E\u3001\u65E5\u5FD7\u3001\u6307\u6807\u3001\u6570\u636E\u96C6\u548C\u5DF2\u6709\u76EE\u5F55\u4E0D\u53C2\u4E0E\u6E05\u7406\u3002"),
                 React.createElement(Pair, { k: "\u7D2F\u8BA1\u6E05\u7406\u6587\u4EF6\u5927\u5C0F", v: outputSize(s.reconstruction.reduce((n, v) => n + (v.removed || 0), 0)) })))));
 }
@@ -2545,6 +2746,9 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }) {
     const [f, set, b] = useForm({
         name: v.name + ' · 对照实验',
         device: 'cpu',
+        purpose: prior?.purpose || 'validation',
+        split_role: prior?.split_role || 'validation',
+        stage: prior?.stage || '方法验证',
         method: demo ? '固定样例上比较处理强度' : '',
         protocol: demo ? 'z_mae 与 rgb_mae，均越低越好' : '',
         split: demo ? '固定 15 点，全量评价，无训练集' : '',
@@ -2557,17 +2761,19 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }) {
         space: demo ? '{"strength":[1,0.6]}' : '{}',
         max_count: demo ? 2 : 1,
         retries: 0,
-        timeout: demo ? 5 : 30,
-        seconds_budget: demo ? 10 : 30,
+        timeout: demo ? 5 : s.autonomous ? 7200 : 30,
+        seconds_budget: demo ? 10 : s.autonomous ? 7200 : 30,
         stop_rule: '完成候选、命中阈值或预算用完即停',
         metric: '',
         op: '<=',
         value: 0,
         repair_files: '',
         evaluation_files: (prior?.evaluation_files || evaluationFiles).join('\n'),
+        output_files: (prior?.output_files || []).join('\n'),
         assets: [],
-        gpu: '',
-        memory_mib: null,
+        gpu: s.validation_policy?.gpu_name || '',
+        checkpoint_mib: 128,
+        memory_mib: prior?.memory_mib || 4096,
         hours: null,
         gpu_budget: null,
         basis: '',
@@ -2605,6 +2811,12 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }) {
             space: JSON.parse(f.space),
             paper_metrics: JSON.parse(f.paper_metrics),
             target: f.metric ? { metric: f.metric, op: f.op, value: f.value } : null,
+            output_files: f.device === 'cpu'
+                ? f.output_files
+                    .split('\n')
+                    .map((x) => x.trim())
+                    .filter(Boolean)
+                : [],
             evaluation_files: f.device === 'cpu'
                 ? f.evaluation_files
                     .split('\n')
@@ -2616,14 +2828,18 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }) {
                 .map((x) => x.trim())
                 .filter(Boolean),
         };
-        await act('round.propose', { ...a, variant: v.id, revision: v.revision, commit: v.commit }, '已提交，请核对授权边界', () => go('inbox'));
+        await act('round.propose', { ...a, variant: v.id, revision: v.revision, commit: v.commit }, s.autonomous ? '已核对方案，请查看任务状态' : '已提交，请核对授权边界', () => go(s.autonomous ? 'run' : 'inbox'));
     };
-    return (React.createElement(Dialog, { title: retry ? '重新评估并申请重跑' : '提出实验轮次', wide: true, sub: v.name + ' · ' + short(v.commit) + ' · 提交后需要单独批准', actions: React.createElement(Submit, { disabled: !f.name || !f.method || !f.protocol || !f.split || !f.dataset, onClick: save }, "\u63D0\u4EA4\u5BA1\u6279") },
+    return (React.createElement(Dialog, { title: retry ? '重新评估并重跑' : '提出实验轮次', wide: true, sub: v.name + ' · ' + short(v.commit) + (s.autonomous ? ' · 方向内自主验证' : ' · 提交后需要单独批准'), actions: React.createElement(Submit, { disabled: !f.name || !f.method || !f.protocol || !f.split || !f.dataset, onClick: save }, s.autonomous ? f.device === "gpu" && !s.validation_policy?.gpu_live ? "核对设备与预算" : "提交并排队" : "提交审批") },
         React.createElement("div", { className: "form2" },
+            s.autonomous && React.createElement(React.Fragment, null,
+                React.createElement(FieldInput, { title: "\u9A8C\u8BC1\u9636\u6BB5", ...b('stage') }),
+                React.createElement(Select, { title: "\u7528\u9014", ...b('purpose'), options: [["validation", "验证"], ["check", "环境核验"], ["baseline", "固定对照"], ["optimization", "调参"], ["training", "训练"], ["finetune", "微调"], ["inference", "推理"], ["evaluation", "评估"]] }),
+                React.createElement(Select, { title: "\u5212\u5206\u89D2\u8272", ...b('split_role'), options: [["validation", "验证"], ["training", "训练"], ["test", "正式测试"]] })),
             React.createElement(FieldInput, { title: "\u8F6E\u6B21\u540D", ...b('name') }),
             React.createElement(Select, { title: "\u7533\u8BF7\u8BBE\u5907", ...b('device'), options: [
                     ['cpu', 'CPU · 本机隔离'],
-                    ['gpu', 'GPU · 仅提交待审草案'],
+                    ['gpu', s.validation_policy?.gpu_live ? 'GPU · 自动训练与推理' : s.autonomous ? 'GPU · 仅评估与外机准备' : 'GPU · 仅提交待审草案'],
                 ] })),
         React.createElement(FieldInput, { title: "\u65B9\u6CD5\u8FB9\u754C", ...b('method') }),
         v.reproduction && (React.createElement("div", { className: "source" },
@@ -2634,17 +2850,34 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }) {
         React.createElement("div", { className: "form2" },
             React.createElement(FieldInput, { title: "\u8BC4\u4EF7\u534F\u8BAE", ...b('protocol') }),
             React.createElement(FieldInput, { title: "\u6570\u636E\u4E0E\u5212\u5206", ...b('split') }),
-            React.createElement(FieldInput, { title: "\u51BB\u7ED3\u7684\u6570\u636E\u6587\u4EF6", ...b('dataset'), placeholder: "\u5982 data/sample.json" }),
-            React.createElement(FieldInput, { title: "\u6743\u91CD\u6587\u4EF6\uFF0C\u65E0\u6743\u91CD\u586B none", ...b('weights') })),
-        React.createElement(FieldInput, { title: "\u73AF\u5883\u4E0E\u4F9D\u8D56", ...b('environment'), hint: "\u5F53\u524D\u53D7\u63A7 CPU \u6267\u884C\u5668\u4EC5\u63D0\u4F9B Python \u6807\u51C6\u5E93\uFF0C\u4E0D\u8BBF\u95EE\u7F51\u7EDC\u3001\u5916\u90E8\u76D8\u6216 GPU\u3002" }),
+            ['dataset', 'weights'].map((kind) => {
+                const choices = (s.local_references || []).filter((x) => x.idea === v.idea && x.mode === kind);
+                const data = kind === 'dataset';
+                const selected = f[kind].startsWith('ref:');
+                return (React.createElement("div", { key: kind },
+                    !!choices.length && (React.createElement(Select, { title: data ? '数据集来源' : '权重来源', value: selected ? f[kind] : '', set: (value) => set(kind, value || (data ? '' : 'none')), options: [
+                            ['', data ? '代码版本中的文件' : '无权重或代码版本中的文件'],
+                            ...choices.map((x) => [
+                                'ref:' + x.id,
+                                '只读 · ' + x.label + ' · ' + x.version.slice(0, 8),
+                            ]),
+                        ] })),
+                    (!selected || !choices.length) && (React.createElement(FieldInput, { title: data ? '冻结的数据文件' : '权重文件，无权重填 none', ...b(kind), placeholder: data ? '如 data/sample.json' : 'none' })),
+                    selected && React.createElement("small", null,
+                        "\u811A\u672C\u8BFB\u53D6 ",
+                        data ? 'YANXU_DATASET' : 'YANXU_WEIGHTS',
+                        " \u73AF\u5883\u53D8\u91CF")));
+            })),
+        React.createElement(FieldInput, { title: "\u73AF\u5883\u4E0E\u4F9D\u8D56", ...b('environment'), hint: "\u9694\u79BB CPU \u4F7F\u7528 Python \u6807\u51C6\u5E93\uFF0C\u4EC5\u6302\u8F7D\u672C\u8F6E\u6307\u5B9A\u7684\u53EA\u8BFB\u6587\u4EF6\uFF0C\u4E0D\u5F00\u653E\u6574\u76D8\u3001\u7F51\u7EDC\u6216 GPU\u3002" }),
         React.createElement(FieldInput, { title: "\u5165\u53E3\u4E0E\u56FA\u5B9A\u53C2\u6570 \u00B7 JSON \u6570\u7EC4", ...b('command'), hint: "\u9996\u9879\u4E3A\u63D0\u4EA4\u5185\u7684 Python \u811A\u672C\uFF1B\u811A\u672C\u5411\u6807\u51C6\u8F93\u51FA\u5199\u5165\u5305\u542B metrics \u7684 JSON \u5BF9\u8C61\u3002" }),
-        f.device === 'cpu' && s.reconstruction && (React.createElement(FieldInput, { title: "\u91CD\u5EFA\u8BC4\u4EF7\u6587\u4EF6\uFF08\u53EF\u9009\uFF0C\u6BCF\u884C\u4E00\u4E2A\u6587\u4EF6\u540D\uFF09", ...b('evaluation_files'), area: 2, placeholder: 'scene.ply\ndepth.png', hint: "\u53EA\u586B\u5199\u672C\u8F6E\u751F\u6210\u7684\u70B9\u4E91\u3001\u7F51\u683C\u6216\u56FE\u7247\u3002\u5165\u53E3\u5199\u5165 YANXU_OUTPUT_DIR \u4E0B\u5217\u51FA\u7684\u6587\u4EF6\u3002\u6700\u591A 32 \u4E2A\uFF0C\u6BCF\u4E2A 1 MiB\u3002\u8F83\u5927\u8F93\u51FA\u8BF7\u5728\u300C\u91CD\u5EFA\u7ED3\u679C\u300D\u4E2D\u4F7F\u7528\u672C\u673A\u6A21\u578B\u3002" })),
+        f.device === 'cpu' && !f.evaluation_files && (React.createElement(FieldInput, { title: "\u72EC\u7ACB\u5B9E\u9A8C\u8F93\u51FA\uFF08\u53EF\u9009\uFF0C\u6BCF\u884C\u4E00\u4E2A\u6587\u4EF6\u540D\uFF09", ...b('output_files'), area: 2, placeholder: "metrics.csv", hint: "\u5199\u5165 YANXU_OUTPUT_DIR \u4E2D\u5217\u51FA\u7684\u6587\u4EF6\uFF0C\u6BCF\u6B21\u8FD0\u884C\u72EC\u7ACB\u4FDD\u5B58\u3002\u6700\u591A 32 \u4E2A\uFF0C\u6BCF\u4E2A 1 MiB\u3002\u4E0E\u91CD\u5EFA\u8BC4\u4EF7\u6587\u4EF6\u4E8C\u9009\u4E00\u3002" })),
+        f.device === 'cpu' && s.reconstruction && !f.output_files && (React.createElement(FieldInput, { title: "\u91CD\u5EFA\u8BC4\u4EF7\u6587\u4EF6\uFF08\u53EF\u9009\uFF0C\u6BCF\u884C\u4E00\u4E2A\u6587\u4EF6\u540D\uFF09", ...b('evaluation_files'), area: 2, placeholder: 'scene.ply\ndepth.png', hint: "\u53EA\u586B\u5199\u672C\u8F6E\u751F\u6210\u7684\u70B9\u4E91\u3001\u7F51\u683C\u6216\u56FE\u7247\u3002\u5165\u53E3\u5199\u5165 YANXU_OUTPUT_DIR \u4E0B\u5217\u51FA\u7684\u6587\u4EF6\u3002\u6700\u591A 32 \u4E2A\uFF0C\u6BCF\u4E2A 1 MiB\u3002\u8F83\u5927\u8F93\u51FA\u8BF7\u5728\u300C\u91CD\u5EFA\u7ED3\u679C\u300D\u4E2D\u4F7F\u7528\u672C\u673A\u6A21\u578B\u3002" })),
         React.createElement(FieldInput, { title: "\u5141\u8BB8\u7684\u53C2\u6570\u96C6\u5408 \u00B7 JSON \u5BF9\u8C61", ...b('space'), area: 2, hint: "\u53C2\u6570\u81EA\u52A8\u8FFD\u52A0\u4E3A --\u540D\u79F0 \u548C\u503C\u3002\u6CA1\u6709\u53EF\u53D8\u53C2\u6570\u65F6\u586B\u5199\u7A7A\u5BF9\u8C61\u3002" }),
         React.createElement("div", { className: "form3" },
             React.createElement(Num, { title: "\u7EC4\u5408\u4E0A\u9650", ...b('max_count'), min: 1, max: 100 }),
-            React.createElement(Note, null, "\u4FEE\u590D\u540E\u7684\u91CD\u8DD1\u987B\u91CD\u65B0\u5BA1\u6279\u3002"),
+            React.createElement(Note, null, s.autonomous ? '关联原失败记录，复核后自动排队。' : '修复后的重跑须重新审批。'),
             React.createElement(Num, { title: "\u968F\u673A\u79CD\u5B50", ...b('seed'), max: 4294967295 }),
-            React.createElement(Num, { title: "\u5355\u6B21\u79D2\u6570", ...b('timeout'), min: 1, max: f.device === 'gpu' ? 604800 : 1800 }),
+            React.createElement(Num, { title: "\u5355\u6B21\u79D2\u6570", ...b('timeout'), min: 1, max: f.device === 'gpu' ? 604800 : s.autonomous ? 7200 : 1800 }),
             React.createElement(Num, { title: "\u7D2F\u8BA1\u79D2\u6570", ...b('seconds_budget'), min: 1, max: f.device === 'gpu' ? 2592000 : 86400 }),
             React.createElement(FieldInput, { title: "\u79CD\u5B50\u53C2\u6570\uFF08\u53EF\u9009\uFF09", ...b('seed_flag'), placeholder: "--seed" })),
         f.retries > 0 && React.createElement(FieldInput, { title: "\u5141\u8BB8\u4FEE\u590D\u7684\u6587\u4EF6\uFF0C\u6BCF\u884C\u4E00\u4E2A", area: 2, ...b('repair_files') }),
@@ -2654,12 +2887,13 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }) {
             React.createElement(Select, { title: "\u6BD4\u8F83", ...b('op'), options: ['<=', '>='] }),
             React.createElement(Num, { title: "\u505C\u6B62\u9608\u503C", ...b('value'), min: -1e8, max: 1e8, step: "any" })),
         f.device === 'gpu' && (React.createElement(React.Fragment, null,
-            React.createElement(Note, { tone: "warn" }, "\u5C1A\u672A\u9A8C\u8BC1 GPU \u5F3A\u5236\u51C6\u5165\u3002\u8FD9\u91CC\u53EA\u8BB0\u5F55\u9884\u7B97\u63D0\u6848\uFF0C\u4E0D\u4F1A\u6D3E\u53D1\u8BAD\u7EC3\u3002"),
+            s.validation_policy?.gpu_live ? React.createElement(Note, null, "\u5355\u5361\u53D7\u7BA1 GPU\u3002\u63D0\u4EA4\u540E\u81EA\u52A8\u6392\u961F\uFF0C\u811A\u672C\u987B\u4F7F\u7528 CUDA\u3002\u68C0\u67E5\u70B9\u8BF7\u4E3B\u52A8\u4FDD\u5B58\u5230 YANXU_CHECKPOINT\u3002") : React.createElement(Note, { tone: "warn" }, "\u672A\u6838\u5B9E\u8BBE\u5907\u548C\u8FD0\u884C\u73AF\u5883\uFF0C\u4EC5\u751F\u6210\u9884\u7B97\u8BB0\u5F55\u3002"),
             React.createElement("div", { className: "form2" },
-                React.createElement(FieldInput, { title: "\u8BBE\u5907\u4E0E\u6570\u91CF", ...b('gpu') }),
+                React.createElement(Pair, { k: "\u6307\u5B9A\u8BBE\u5907", v: s.validation_policy?.gpu_name || "未准入" }),
+                React.createElement(Num, { title: "\u68C0\u67E5\u70B9\u4E0A\u9650 MiB", ...b("checkpoint_mib"), min: 1, max: 4096 }),
                 React.createElement(Num, { title: "\u663E\u5B58\u9700\u6C42 MiB", ...b('memory_mib') }),
-                React.createElement(Num, { title: "\u9884\u8BA1\u5355\u9879 GPU \u65F6", ...b('hours'), step: "any" }),
-                React.createElement(Num, { title: "\u603B GPU \u65F6\u9884\u7B97", ...b('gpu_budget'), step: "any" })),
+                React.createElement(Num, { title: "\u9884\u8BA1\u5355\u9879\u7528\u91CF\uFF08GPU \u5C0F\u65F6\uFF09", ...b('hours'), step: "any" }),
+                React.createElement(Num, { title: "\u603B\u9884\u7B97\uFF08GPU \u5C0F\u65F6\uFF09", ...b('gpu_budget'), step: "any" })),
             React.createElement(FieldInput, { title: "\u4F30\u7B97\u4F9D\u636E", ...b('basis') }))),
         s.asset.length > 0 && (React.createElement(React.Fragment, null,
             React.createElement("h3", null, "\u5F15\u7528\u672C\u9879\u76EE\u8D44\u4EA7"),
@@ -2703,7 +2937,7 @@ function Runs() {
             React.createElement(ReconstructionResults, null)));
     return (React.createElement(React.Fragment, null,
         header,
-        !s.batch.some((b) => b.status === 'active') && s.control_until <= s.now && (React.createElement(Note, null, "\u4EA4\u4E92\u6388\u6743\u672A\u5F00\u542F\u3002\u5019\u9009\u53EF\u4EE5\u767B\u8BB0\uFF0C\u6267\u884C\u5668\u4F1A\u7B49\u5F85\u4F60\u5F00\u542F\u4EA4\u4E92\u6216\u660E\u786E\u6279\u51C6\u5408\u6210\u6837\u4F8B\u6279\u6B21\u3002")),
+        !s.autonomous && !s.batch.some((b) => b.status === 'active') && s.control_until <= s.now && (React.createElement(Note, null, "\u4EA4\u4E92\u6388\u6743\u672A\u5F00\u542F\u3002\u5019\u9009\u53EF\u4EE5\u767B\u8BB0\uFF0C\u6267\u884C\u5668\u4F1A\u7B49\u5F85\u4F60\u5F00\u542F\u4EA4\u4E92\u6216\u660E\u786E\u6279\u51C6\u5408\u6210\u6837\u4F8B\u6279\u6B21\u3002")),
         React.createElement("div", { className: "columns" },
             React.createElement("div", { className: "stack" },
                 tab === 'compare' && React.createElement(Comparison, null),
@@ -2729,7 +2963,7 @@ function Runs() {
                                             " / ",
                                             r.selected?.length || r.max_count)),
                                     React.createElement("div", null,
-                                        React.createElement("small", null, "\u5DF2\u6279\u51C6"),
+                                        React.createElement("small", null, r.autonomous ? '计划候选' : '已批准'),
                                         React.createElement("b", null,
                                             r.selected?.length || 0,
                                             " / ",
@@ -2750,11 +2984,14 @@ function Runs() {
                                         command: r.command,
                                         environment: r.environment,
                                         assets: r.assets,
+                                        input_refs: r.input_refs,
+                                        output_files: r.output_files,
                                         evaluation_files: r.evaluation_files,
                                     } }),
-                                r.device === 'gpu' && (React.createElement(Note, { tone: "warn" },
+                                r.device === 'gpu' && !s.validation_policy?.gpu_live && (React.createElement(Note, { tone: "warn" },
                                     "GPU \u4EFB\u52A1\u53D7\u963B\uFF0C\u5C1A\u672A\u9A8C\u8BC1\u8BBE\u5907\u51C6\u5165\u3002",
                                     !r.hours || !r.memory_mib ? '成本信息尚不齐全。' : '')),
+                                r.reason && React.createElement(Note, null, r.reason),
                                 jobs.length > 0 && React.createElement(Tasks, { rows: jobs }),
                                 React.createElement("div", { className: "actions" },
                                     r.status === 'pending' && d && (React.createElement(B, { onClick: () => open(React.createElement(Decide, { d: d })) }, "\u67E5\u770B\u5F85\u5BA1\u8FB9\u754C")),
@@ -2800,7 +3037,7 @@ function Runs() {
                 React.createElement(InfoGPU, null),
                 React.createElement(Panel, { title: "\u6388\u6743\u72B6\u6001" },
                     React.createElement("div", { className: "padded detailStack" },
-                        React.createElement(Pair, { k: "\u4EA4\u4E92\u5BBD\u9650", v: s.policy.effective.grace + ' 秒' }),
+                        s.autonomous ? React.createElement(Pair, { k: "\u6267\u884C\u6A21\u5F0F", v: "\u65B9\u5411\u5185\u81EA\u4E3B\u8C03\u5EA6" }) : React.createElement(Pair, { k: "\u4EA4\u4E92\u5BBD\u9650", v: s.policy.effective.grace + ' 秒' }),
                         React.createElement(Pair, { k: "CPU \u5E76\u884C", v: s.policy.effective.cpu }),
                         React.createElement(Pair, { k: "\u6D3B\u8DC3 Agent", v: s.run.filter(active).length }),
                         React.createElement(Pair, { k: "\u53D7\u7BA1 GPU \u4F5C\u4E1A", v: s.task.filter((t) => t.device === 'gpu' && active(t)).length }),
@@ -2833,7 +3070,7 @@ function Log({ t }) {
     const load = async (n) => display(await call('log.get', { task: t.id, stream, offset: n }));
     return (React.createElement(Dialog, { title: job.name + ' · 尝试 ' + job.attempt, sub: job.reason, wide: true, actions: React.createElement(React.Fragment, null,
             !['succeeded', 'cancelled', 'failed'].includes(job.status) && (React.createElement(B, { tone: "dangerSoft", onClick: () => confirm('取消任务树', '将停止此任务和依赖它的任务，保留已有诊断。', () => act('run.stop', { scope: 'task', id: job.id, revision: job.revision }, '已登记取消，等待进程退出'), '确定取消', true) }, "\u53D6\u6D88\u4EFB\u52A1\u6811")),
-            job.status === 'failed' && r && (React.createElement(B, { tone: "primary", onClick: () => open(React.createElement(RoundForm, { v: v, prior: r, retry: job })) }, "\u91CD\u65B0\u4F30\u7B97\u5E76\u7533\u8BF7\u91CD\u8DD1"))) },
+            job.status === 'failed' && r && (React.createElement(B, { tone: "primary", onClick: () => open(React.createElement(RoundForm, { v: v, prior: r, retry: job })) }, "\u91CD\u65B0\u4F30\u7B97\u5E76\u91CD\u8DD1"))) },
         React.createElement("div", { className: "form2" },
             React.createElement(Pair, { k: "\u8FD0\u884C\u72B6\u6001", v: React.createElement(Tag, { s: job.status }) }),
             React.createElement(Pair, { k: "\u63D0\u4EA4", v: React.createElement(Stamp, { commit: job.commit }) }),
@@ -3271,7 +3508,7 @@ function Settings() {
                             React.createElement(Check, { value: edit.competitive, set: (v) => patch('competitive', v) }, "\u5141\u8BB8\u7ADE\u4E89\u63A2\u7D22"),
                             React.createElement(Check, { value: edit.backfill, set: (v) => patch('backfill', v) }, "\u8BF7\u6C42 GPU \u8865\u4F4D")),
                         React.createElement("div", { className: "form2" },
-                            React.createElement(Num, { title: "\u5355\u9879 GPU \u65F6\u9608\u503C", step: "any", value: edit.max_gpu_hours, set: (v) => patch('max_gpu_hours', v), hint: "\u7A7A\u503C\u6309\u6210\u672C\u672A\u77E5\u5904\u7406" }),
+                            React.createElement(Num, { title: "\u5355\u9879\u8BAD\u7EC3\u9608\u503C\uFF08GPU \u5C0F\u65F6\uFF09", step: "any", value: edit.max_gpu_hours, set: (v) => patch('max_gpu_hours', v), hint: "\u7A7A\u503C\u6309\u6210\u672C\u672A\u77E5\u5904\u7406\u3002Idea \u6D4B\u7B97\u989D\u5EA6\u5728\u300C\u7B97\u529B\u4E0E\u8C03\u5EA6\u300D\u8C03\u6574" }),
                             React.createElement(Num, { title: "\u663E\u5B58\u9608\u503C\uFF08MiB\uFF09", value: edit.max_memory_mib, set: (v) => patch('max_memory_mib', v), hint: "\u4E0D\u66FF\u4EE3\u8F6E\u6B21\u4E0E\u8BBE\u5907\u6388\u6743" })),
                         React.createElement(Note, null, "\u5F53\u524D\u53EA\u6267\u884C\u6388\u6743\u7684 CPU \u4F5C\u4E1A\u3002GPU \u9884\u7B97\u53EF\u4EE5\u9884\u5148\u767B\u8BB0\uFF0C\u8BBE\u5907\u51C6\u5165\u4E0E\u5171\u4EAB\u989D\u5EA6\u9A8C\u8BC1\u901A\u8FC7\u524D\u4E0D\u4F1A\u5F00\u542F\u81EA\u52A8\u8BAD\u7EC3\u3002"),
                         React.createElement("div", { className: "actions" },

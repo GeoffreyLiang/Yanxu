@@ -1,12 +1,12 @@
 {
   "name": "research-hub-local",
   "private": true,
-  "version": "0.0.2",
+  "version": "0.5.1",
   "type": "module",
   "scripts": {
     "build": "npm run check && node build.mjs",
     "check": "tsc -p tsconfig.json --pretty false",
-    "format": "prettier --write src build.mjs"
+    "format": "prettier --write src build.mjs smoke.mjs"
   },
   "dependencies": {
     "react": "18.3.1",

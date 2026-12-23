@@ -110,7 +110,7 @@ def local_call(root, verb):
         return client.recv(2048).decode()
 
 
-def serve(store, resources, port, t3_port=0, on_ready=None, localhost=False, desktop=False, **runtime):
+def serve(store, resources, port, t3_port=0, on_ready=None, localhost=False, desktop=False, autonomous=False, gpu_key=None, **runtime):
     from .t3_runtime import service
     from .t3_bridge import Bridge
     from .t3_socket import gateway
@@ -118,18 +118,30 @@ def serve(store, resources, port, t3_port=0, on_ready=None, localhost=False, des
     with leadership(store.root), contextlib.ExitStack() as stack:
         require((resources / "web/v3/app.js").is_file(), "尚未构建本地界面")
         srv = LocalHTTP(
-            Hub(store, resources, cpu_check(resources / "fixtures/original")),
+            Hub(store, resources, cpu_check(resources / "fixtures/original"),autonomous=autonomous),
             port,
             resources / "web/v3",
             localhost=localhost,
         )
         hub = srv.hub
+        if gpu_key:
+            from .gpu_live import configure
+            configure(hub,gpu_key)
+        if autonomous:
+            from .autonomy import migrate
+            migrate(hub)
         hub.require_t3 = True
         stack.callback(srv.server_close)
         if t3_port:
             t3 = stack.enter_context(service(store, resources, t3_port, **runtime))
             store.upgrade_web()
             bridge = Bridge(hub, t3)
+            if on_ready is None and hasattr(t3, "reload_provider"):
+                from .t3_desktop import install_read_guides
+                from .t3_presets import Presets
+
+                install_read_guides(t3)
+                t3.presets = Presets(t3)
             if desktop:
                 from .t3_desktop import DesktopSync
 
@@ -148,6 +160,12 @@ def serve(store, resources, port, t3_port=0, on_ready=None, localhost=False, des
                 audit.replace(audit.with_suffix(".previous"))
             with audit.open("a", encoding="utf8") as fp:
                 fp.write(serial(dict(at=now(), status=status, **extra)) + "\n")
+
+        def monitor():
+            from .load_guard import sample
+            while not stopping.is_set():
+                hub.load=sample(hub)
+                stopping.wait(1.5)
 
         def loop():
             while not stopping.wait(0.35):
@@ -224,7 +242,12 @@ def serve(store, resources, port, t3_port=0, on_ready=None, localhost=False, des
             threading.Thread(target=worker, daemon=True)
             for worker in [srv.serve_forever, loop, watch, check_outputs, answer]
         ]
+        if autonomous:
+            threads.insert(-1,threading.Thread(target=monitor,daemon=True))
         if t3_port:
+            from .local_imports import worker as import_worker
+
+            threads.insert(-1, threading.Thread(target=import_worker, args=(hub, stopping), daemon=True))
             threads.insert(-1, threading.Thread(target=bridge.run, args=(stopping,), daemon=True))
             threads.insert(
                 -1, threading.Thread(target=bridge.wake_loop, args=(stopping,), daemon=True)
@@ -319,9 +342,12 @@ def main(resources):
             "verify",
         ],
     )
+    parser.add_argument("--gpu-key")
+    parser.add_argument("--autonomous",action="store_true")
     parser.add_argument("--root", type=Path)
     parser.add_argument("--test-root", type=Path)
-    parser.add_argument("--budget-mib", type=int)
+    parser.add_argument("--budget-mib")
+    parser.add_argument("--reserve-mib",type=int,default=2048)
     parser.add_argument("--port", type=int, default=18327)
     parser.add_argument("--t3-port", type=int, default=0)
     parser.add_argument("--desktop", action="store_true", help="为正式项目建立 T3 桌面主会话")
@@ -339,7 +365,7 @@ def main(resources):
         print(serial(diagnose(resources, a.knowledge)))
         return
     require(
-        a.root is not None and a.budget_mib and a.budget_mib >= 16,
+        a.root is not None and a.budget_mib and a.reserve_mib>=0,
         "需要数据根和以 MiB 为单位的预算",
     )
     root = a.root.expanduser().resolve()
@@ -352,7 +378,9 @@ def main(resources):
             and not root.is_relative_to(test_root),
             "测试根必须为主目录下的独立位置",
         )
-    limit = a.budget_mib * (1 << 20)
+    from .disk_policy import parse_limit,headroom
+    limit=parse_limit(a.budget_mib)
+    reserve=a.reserve_mib<<20
     usable(root, resources)
 
     def existing():
@@ -393,13 +421,7 @@ def main(resources):
             not dest.is_relative_to(root) and not root.is_relative_to(dest),
             "隔离恢复位置不可与原根重叠",
         )
-        from .storage import disk_used
-
-        remaining = (
-            limit
-            - (disk_used(root) if root.exists() else 0)
-            - (disk_used(test_root) if test_root and test_root.exists() else 0)
-        )
+        remaining=headroom(root,test_root,limit,reserve)
         result = backup.restore(a.archive, dest, a.sha256, remaining)
         (dest / "state/.research-hub").write_text("v1\n")
         print(serial(result))
@@ -410,7 +432,7 @@ def main(resources):
         root,
         limit,
         (resources / "migrations/001.sql").read_text(encoding="utf8"),
-        companion=test_root,
+        companion=test_root, reserve=reserve,
     )
     marker = root / "state/.research-hub"
     if not marker.exists():
@@ -423,6 +445,7 @@ def main(resources):
             a.t3_port,
             localhost=a.localhost,
             desktop=a.desktop,
+            autonomous=a.autonomous,gpu_key=a.gpu_key,
             **({"archive": a.t3_archive} if a.t3_archive else {}),
         )
         return

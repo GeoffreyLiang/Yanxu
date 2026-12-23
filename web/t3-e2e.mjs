@@ -182,7 +182,7 @@ async function card() {
     for (const f of t.frames().slice(1)) {
       if (await f.getByText('提交新申请', { exact: true }).count()) {
         const text = await f.locator('body').innerText()
-        if (text.includes('z_mae')) {
+        if (text.includes('待审批')) {
           frame = f
           break
         }
@@ -191,7 +191,14 @@ async function card() {
     if (frame) break
     await wait(400)
   }
-  assert(frame, 'MCP 卡片未返回已完成实验')
+  assert(frame, '未展示新增审批卡片')
+  const cards = async () => (await Promise.all(t.frames().slice(1).map(
+    (f) => f.getByText('打开待审中心 ↗').filter({ visible: true }).count()
+  ))).reduce((sum, n) => sum + n, 0)
+  assert.equal(await cards(), 1, '普通查询不应重复展示审批卡片')
+  await frame.locator('#refresh').click()
+  await frame.getByText('z_mae', { exact: true }).first().waitFor()
+  assert.equal(await cards(), 1, '手动刷新应复用原卡片')
   await frame
     .getByText('提交新申请')
     .evaluate((el) => el.closest('main').scrollIntoView({ block: 'center' }))
@@ -355,10 +362,29 @@ async function checkLab(init) {
   await screen(p, 'estimate')
   await click(p, '登记测算演练')
   await until(
-    (s) => s.idea[0].sim_meter.remaining === 360 && s.idea[0].meter.remaining === 600,
+    (s) => s.idea[0].sim_meter.remaining === 3360 / 3600 && s.idea[0].meter.remaining === 1,
     '合成试跑只扣演练额度'
   )
   await screen(p, 'meter')
+  await click(p, '调整额度')
+  await screen(p, 'quota-edit')
+  await p.locator('dialog input[type="number"]').fill('1.5')
+  await p.locator('dialog').getByText('提交 T3 审批', { exact: true }).click()
+  await until(
+    (s) =>
+      s.decision.some((d) => d.type === 'probe_limit' && d.status === 'pending') &&
+      s.idea[0].sim_meter.total === 1 &&
+      s.delivery.at(-1).status === 'sent',
+    '测算新上限待审期间保留原额度'
+  )
+  await choose('调整测算总额度', '批准')
+  await until(
+    (s) =>
+      s.idea[0].sim_meter.total === 1.5 &&
+      s.idea[0].sim_meter.remaining === 5160 / 3600 &&
+      s.idea[0].meter.total === 1,
+    '批准后按 GPU 小时调整演练额度，保留已用时长'
+  )
   await nav('决策记录')
   await click(p, '全部')
   await screen(p, 'reviews')

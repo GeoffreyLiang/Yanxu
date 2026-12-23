@@ -4,6 +4,9 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }: any)
   const [f, set, b] = useForm({
     name: v.name + ' · 对照实验',
     device: 'cpu',
+    purpose: prior?.purpose || 'validation',
+    split_role: prior?.split_role || 'validation',
+    stage: prior?.stage || '方法验证',
     method: demo ? '固定样例上比较处理强度' : '',
     protocol: demo ? 'z_mae 与 rgb_mae，均越低越好' : '',
     split: demo ? '固定 15 点，全量评价，无训练集' : '',
@@ -16,17 +19,19 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }: any)
     space: demo ? '{"strength":[1,0.6]}' : '{}',
     max_count: demo ? 2 : 1,
     retries: 0,
-    timeout: demo ? 5 : 30,
-    seconds_budget: demo ? 10 : 30,
+    timeout: demo ? 5 : s.autonomous ? 7200 : 30,
+    seconds_budget: demo ? 10 : s.autonomous ? 7200 : 30,
     stop_rule: '完成候选、命中阈值或预算用完即停',
     metric: '',
     op: '<=',
     value: 0,
     repair_files: '',
     evaluation_files: (prior?.evaluation_files || evaluationFiles).join('\n'),
+    output_files: (prior?.output_files || []).join('\n'),
     assets: [],
-    gpu: '',
-    memory_mib: null,
+    gpu: s.validation_policy?.gpu_name || '',
+    checkpoint_mib: 128,
+    memory_mib: prior?.memory_mib || 4096,
     hours: null,
     gpu_budget: null,
     basis: '',
@@ -66,6 +71,13 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }: any)
       space: JSON.parse(f.space),
       paper_metrics: JSON.parse(f.paper_metrics),
       target: f.metric ? { metric: f.metric, op: f.op, value: f.value } : null,
+      output_files:
+        f.device === 'cpu'
+          ? f.output_files
+              .split('\n')
+              .map((x) => x.trim())
+              .filter(Boolean)
+          : [],
       evaluation_files:
         f.device === 'cpu'
           ? f.evaluation_files
@@ -81,29 +93,34 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }: any)
     await act(
       'round.propose',
       { ...a, variant: v.id, revision: v.revision, commit: v.commit },
-      '已提交，请核对授权边界',
-      () => go('inbox')
+      s.autonomous ? '已核对方案，请查看任务状态' : '已提交，请核对授权边界',
+      () => go(s.autonomous ? 'run' : 'inbox')
     )
   }
   return (
     <Dialog
-      title={retry ? '重新评估并申请重跑' : '提出实验轮次'}
+      title={retry ? '重新评估并重跑' : '提出实验轮次'}
       wide
-      sub={v.name + ' · ' + short(v.commit) + ' · 提交后需要单独批准'}
+      sub={v.name + ' · ' + short(v.commit) + (s.autonomous ? ' · 方向内自主验证' : ' · 提交后需要单独批准')}
       actions={
         <Submit disabled={!f.name || !f.method || !f.protocol || !f.split || !f.dataset} onClick={save}>
-          提交审批
+          {s.autonomous ? f.device==="gpu" && !s.validation_policy?.gpu_live ? "核对设备与预算" : "提交并排队" : "提交审批"}
         </Submit>
       }
     >
       <div className="form2">
+        {s.autonomous && <>
+          <FieldInput title="验证阶段" {...b('stage')} />
+          <Select title="用途" {...b('purpose')} options={[["validation","验证"],["check","环境核验"],["baseline","固定对照"],["optimization","调参"],["training","训练"],["finetune","微调"],["inference","推理"],["evaluation","评估"]]} />
+          <Select title="划分角色" {...b('split_role')} options={[["validation","验证"],["training","训练"],["test","正式测试"]]} />
+        </>}
         <FieldInput title="轮次名" {...b('name')} />
         <Select
           title="申请设备"
           {...b('device')}
           options={[
             ['cpu', 'CPU · 本机隔离'],
-            ['gpu', 'GPU · 仅提交待审草案'],
+            ['gpu', s.validation_policy?.gpu_live ? 'GPU · 自动训练与推理' : s.autonomous ? 'GPU · 仅评估与外机准备' : 'GPU · 仅提交待审草案'],
           ]}
         />
       </div>
@@ -119,20 +136,58 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }: any)
       <div className="form2">
         <FieldInput title="评价协议" {...b('protocol')} />
         <FieldInput title="数据与划分" {...b('split')} />
-        <FieldInput title="冻结的数据文件" {...b('dataset')} placeholder="如 data/sample.json" />
-        <FieldInput title="权重文件，无权重填 none" {...b('weights')} />
+        {['dataset', 'weights'].map((kind) => {
+          const choices = (s.local_references || []).filter((x) => x.idea === v.idea && x.mode === kind)
+          const data = kind === 'dataset'
+          const selected = f[kind].startsWith('ref:')
+          return (
+            <div key={kind}>
+              {!!choices.length && (
+                <Select
+                  title={data ? '数据集来源' : '权重来源'}
+                  value={selected ? f[kind] : ''}
+                  set={(value) => set(kind, value || (data ? '' : 'none'))}
+                  options={[
+                    ['', data ? '代码版本中的文件' : '无权重或代码版本中的文件'],
+                    ...choices.map((x) => [
+                      'ref:' + x.id,
+                      '只读 · ' + x.label + ' · ' + x.version.slice(0, 8),
+                    ]),
+                  ]}
+                />
+              )}
+              {(!selected || !choices.length) && (
+                <FieldInput
+                  title={data ? '冻结的数据文件' : '权重文件，无权重填 none'}
+                  {...b(kind)}
+                  placeholder={data ? '如 data/sample.json' : 'none'}
+                />
+              )}
+              {selected && <small>脚本读取 {data ? 'YANXU_DATASET' : 'YANXU_WEIGHTS'} 环境变量</small>}
+            </div>
+          )
+        })}
       </div>
       <FieldInput
         title="环境与依赖"
         {...b('environment')}
-        hint="当前受控 CPU 执行器仅提供 Python 标准库，不访问网络、外部盘或 GPU。"
+        hint="隔离 CPU 使用 Python 标准库，仅挂载本轮指定的只读文件，不开放整盘、网络或 GPU。"
       />
       <FieldInput
         title="入口与固定参数 · JSON 数组"
         {...b('command')}
         hint="首项为提交内的 Python 脚本；脚本向标准输出写入包含 metrics 的 JSON 对象。"
       />
-      {f.device === 'cpu' && s.reconstruction && (
+      {f.device === 'cpu' && !f.evaluation_files && (
+        <FieldInput
+          title="独立实验输出（可选，每行一个文件名）"
+          {...b('output_files')}
+          area={2}
+          placeholder="metrics.csv"
+          hint="写入 YANXU_OUTPUT_DIR 中列出的文件，每次运行独立保存。最多 32 个，每个 1 MiB。与重建评价文件二选一。"
+        />
+      )}
+      {f.device === 'cpu' && s.reconstruction && !f.output_files && (
         <FieldInput
           title="重建评价文件（可选，每行一个文件名）"
           {...b('evaluation_files')}
@@ -149,9 +204,9 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }: any)
       />
       <div className="form3">
         <Num title="组合上限" {...b('max_count')} min={1} max={100} />
-        <Note>修复后的重跑须重新审批。</Note>
+        <Note>{s.autonomous ? '关联原失败记录，复核后自动排队。' : '修复后的重跑须重新审批。'}</Note>
         <Num title="随机种子" {...b('seed')} max={4294967295} />
-        <Num title="单次秒数" {...b('timeout')} min={1} max={f.device === 'gpu' ? 604800 : 1800} />
+        <Num title="单次秒数" {...b('timeout')} min={1} max={f.device === 'gpu' ? 604800 : s.autonomous ? 7200 : 1800} />
         <Num
           title="累计秒数"
           {...b('seconds_budget')}
@@ -169,12 +224,13 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }: any)
       </div>
       {f.device === 'gpu' && (
         <>
-          <Note tone="warn">尚未验证 GPU 强制准入。这里只记录预算提案，不会派发训练。</Note>
+          {s.validation_policy?.gpu_live ? <Note>单卡受管 GPU。提交后自动排队，脚本须使用 CUDA。检查点请主动保存到 YANXU_CHECKPOINT。</Note> : <Note tone="warn">未核实设备和运行环境，仅生成预算记录。</Note>}
           <div className="form2">
-            <FieldInput title="设备与数量" {...b('gpu')} />
+            <Pair k="指定设备" v={s.validation_policy?.gpu_name || "未准入"} />
+            <Num title="检查点上限 MiB" {...b("checkpoint_mib")} min={1} max={4096} />
             <Num title="显存需求 MiB" {...b('memory_mib')} />
-            <Num title="预计单项 GPU 时" {...b('hours')} step="any" />
-            <Num title="总 GPU 时预算" {...b('gpu_budget')} step="any" />
+            <Num title="预计单项用量（GPU 小时）" {...b('hours')} step="any" />
+            <Num title="总预算（GPU 小时）" {...b('gpu_budget')} step="any" />
           </div>
           <FieldInput title="估算依据" {...b('basis')} />
         </>
@@ -271,7 +327,7 @@ function Runs() {
   return (
     <>
       {header}
-      {!s.batch.some((b) => b.status === 'active') && s.control_until <= s.now && (
+      {!s.autonomous && !s.batch.some((b) => b.status === 'active') && s.control_until <= s.now && (
         <Note>交互授权未开启。候选可以登记，执行器会等待你开启交互或明确批准合成样例批次。</Note>
       )}
       <div className="columns">
@@ -311,7 +367,7 @@ function Runs() {
                           </b>
                         </div>
                         <div>
-                          <small>已批准</small>
+                          <small>{r.autonomous ? '计划候选' : '已批准'}</small>
                           <b>
                             {r.selected?.length || 0} / {r.candidates?.length || r.max_count}
                           </b>
@@ -333,15 +389,18 @@ function Runs() {
                           command: r.command,
                           environment: r.environment,
                           assets: r.assets,
+                          input_refs: r.input_refs,
+                          output_files: r.output_files,
                           evaluation_files: r.evaluation_files,
                         }}
                       />
-                      {r.device === 'gpu' && (
+                      {r.device === 'gpu' && !s.validation_policy?.gpu_live && (
                         <Note tone="warn">
                           GPU 任务受阻，尚未验证设备准入。
                           {!r.hours || !r.memory_mib ? '成本信息尚不齐全。' : ''}
                         </Note>
                       )}
+                      {r.reason && <Note>{r.reason}</Note>}
                       {jobs.length > 0 && <Tasks rows={jobs} />}
                       <div className="actions">
                         {r.status === 'pending' && d && (
@@ -467,7 +526,7 @@ function Runs() {
           <InfoGPU />
           <Panel title="授权状态">
             <div className="padded detailStack">
-              <Pair k="交互宽限" v={s.policy.effective.grace + ' 秒'} />
+              {s.autonomous ? <Pair k="执行模式" v="方向内自主调度" /> : <Pair k="交互宽限" v={s.policy.effective.grace + ' 秒'} />}
               <Pair k="CPU 并行" v={s.policy.effective.cpu} />
               <Pair k="活跃 Agent" v={s.run.filter(active).length} />
               <Pair k="受管 GPU 作业" v={s.task.filter((t) => t.device === 'gpu' && active(t)).length} />
@@ -551,7 +610,7 @@ function Log({ t }: any) {
           )}
           {job.status === 'failed' && r && (
             <B tone="primary" onClick={() => open(<RoundForm v={v} prior={r} retry={job} />)}>
-              重新估算并申请重跑
+              重新估算并重跑
             </B>
           )}
         </>

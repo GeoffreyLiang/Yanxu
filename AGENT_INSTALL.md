@@ -1,68 +1,49 @@
-# Agent installation guide for Yanxu v0.0.2
+# Agent installation guide for Yanxu v0.5.1
 
-This file is intended for an agent that is asked to install Yanxu on the user's own Windows computer. Follow the procedure in order. Keep the user informed of checks and failures. Do not claim the installation succeeded until the health checks and the final status query pass.
+Install on the user's Windows x64 computer. Use the existing T3 Code 0.1.17 x64 installation and an ordinary WSL Ubuntu user. Keep personal Windows T3 settings and existing conversations intact.
 
-## Recommended user request
+## Fresh installation
 
-The user can say:
-
-> Install Yanxu from https://github.com/GeoffreyLiang/Yanxu at version v0.0.2, preserve my T3 Code settings and existing conversations, run a read-only preflight first, ask before changing any non-Yanxu setting, then start Yanxu and report the local URL.
-
-## Agent procedure
-
-1. Clone this repository into a new directory. Do not clone over an existing Yanxu installation.
-2. Inspect install.ps1, local.example.json, and this file. Do not execute a script fetched from an unrelated URL.
-3. Detect the user's T3 Code executable. The supported version is T3 Code 0.1.17 x64. If it is missing or another version is installed, stop and report the exact requirement.
-4. Run a read-only preflight.
+1. Clone the tagged release into an unused directory. Read the installer and local.example.json before execution.
 
 ~~~powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.install.ps1 -CheckOnly
+git clone --branch v0.5.1 --depth 1 https://github.com/GeoffreyLiang/Yanxu.git
+Set-Location -LiteralPath .\Yanxu
+.\install.ps1 -CheckOnly
 ~~~
 
-5. Report missing Python 3.12+, Git, Node.js, bubblewrap, T3 Code, WSL Ubuntu, or the T3 runtime before changing anything. Ask the user before installing system dependencies.
-6. If the preflight is accepted, run the installer.
+2. Check for Windows Python 3, WSL x86-64 Python 3.12+, Git, Node.js with ws, bubblewrap with working namespaces, T3 Code and available loopback ports. Pass -T3Exe with the full Windows path if detection fails. Use -Distro to select the WSL distribution. Report missing prerequisites before modifying system settings or installing dependencies.
+3. Use -Localhost only on a trusted personal computer. This option allows a browser on the machine to open the dashboard without a login link. Omit it for ticket-only access. Keep the same parameters for preflight and installation.
 
 ~~~powershell
-.install.ps1 -Start
+.\install.ps1 -Localhost -Start
 ~~~
 
-The installer stores generated configuration in an ignored local.json. It keeps research data under the WSL user's home, creates a separate test root, verifies the T3 runtime and Codex SHA-512, and uses a private loopback service.
-7. If the user has already supplied verified Codex binaries, use the offline form.
+4. The online installer fetches a pinned Codex CLI package. For offline setup, use the verified Linux binaries codex and codex-code-mode-host from one directory. Replace the example path.
 
 ~~~powershell
-.install.ps1 -Offline -CodexBin C:path	oerifiedcodexin -Start
+.\install.ps1 -Offline -CodexBin '/home/user/verified-tools' -Localhost -Start
 ~~~
 
-The directory must contain codex and codex-code-mode-host. The installer checks both SHA-256 values from experience.py and never replaces a mismatched existing binary automatically.
-8. After installation, verify both endpoints.
+5. Verify the service status and both health endpoints. Read actual ports from the generated local.json. Never print credentials or the entire configuration.
 
 ~~~powershell
-Invoke-WebRequest http://localhost:18327/health
-.opsesearch.ps1 -Action status
+.\ops\research.ps1 -Action status
+$cfg = Get-Content -LiteralPath .\local.json -Raw -Encoding UTF8 | ConvertFrom-Json
+Invoke-RestMethod "http://127.0.0.1:$($cfg.port)/health" | Select-Object ok,product,version
+Invoke-RestMethod "http://127.0.0.1:$($cfg.t3_port)/.well-known/t3/environment" | Select-Object serverVersion,orchestrationProtocolVersion
 ~~~
 
-The health response must report version 0.0.2. The T3 environment must report server version 0.1.17 and orchestration protocol 2.
-9. Do not automatically log into a model provider, import a knowledge base, pair a phone, approve a workflow, create a project, or start an experiment. Those are separate user decisions.
-10. To enable the desktop T3 conversation integration, the user can set desktop to true in local.json and restart Yanxu. The T3 desktop client then adds the local 研序科研 environment. This creates empty manager and Idea threads only after the project and Idea are eligible. It does not send the first model message.
-11. If the user requests Android approvals, configure the phone only after confirming the target T3 installation and the user's authorization. Send a synthetic receipt before using daily approvals.
-12. Report the final state with the local URL, T3 version, Yanxu version, data roots, tests run, and anything that was not verified.
+Expect research-hub 0.5.1 with ok true and T3 0.1.17 with protocol 2. For ticket-only mode use .\ops\research.ps1 -Action open. Report the URL, versions, data and test roots, optional features and any failed checks. Do not include login or pairing links in shared messages.
 
-## Safety rules
+## Upgrade from v0.0.2
 
-- Preserve the user's existing .t3 or Windows T3 settings. Yanxu uses its own WSL workbench.
-- Never print or commit pairing codes, bearer tokens, cookies, local.json, runtime databases, .codex/auth.json, or knowledge-base credentials.
-- Do not expose ports beyond loopback unless the user explicitly requests and approves a separate network design.
-- Do not use real research data during installation tests. Use -Action test or the isolated desktop test only.
-- Do not stop unrelated processes when a port or dependency check fails.
-- If an existing Yanxu local.json has another installer version, stop and ask the user whether to use that installation or a new data root.
+Use the original clone and its existing WSL roots. Check for local changes and back up the data. Avoid interrupting experiments or active model turns. Stop only that Yanxu instance when idle. Fetch the release tag and switch to it without discarding local changes. Then rerun -CheckOnly and -Start. An existing installation retains its stored port, root, desktop, disk and localhost settings. The upgrade saves before-v0.5.1.local.json and defaults autonomous to false for older installations. Keep that backup private. Enable autonomous only when the user wants autonomous CPU execution and model wake-ups. A missing or conflicting installation marker requires investigation. Never delete the old data root.
 
-## Recovery
+## Optional integration
 
-~~~powershell
-.opsesearch.ps1 -Action status
-.opsesearch.ps1 -Action open
-.opsesearch.ps1 -Action stop
-~~~
-
-For a failed upgrade, keep the original data root and use the documented backup and restore flow in docs/操作与恢复.md. Do not delete a data root as an installation cleanup step.
+- The default WSL data and test roots are ~/research-hub and ~/research-hub-tests. Use separate short paths below the Linux home directory. Do not share roots between installations.
+- The service creates a separate WSL T3 workbench. Desktop pairing, model sign-in and Android approvals each require the user's own setup. The installer does not perform these steps.
+- New installations enable autonomous CPU verification. Once a model is connected and an Idea is active, automatic wake-ups may incur costs. Yanxu has no daily or stage API spending cap. Explain this before connecting paid services.
+- Keep GPU execution disabled until the user opts in to the [hardware test](docs/GPU自动执行.md). Never import another machine's GPU profile or automatically run real research.
+- Use .\ops\research.ps1 -Action test for isolated CPU regressions. The source includes the built web dashboard. No Node package installation is required to use it.

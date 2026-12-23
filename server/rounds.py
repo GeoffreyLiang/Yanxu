@@ -5,7 +5,9 @@ import re
 import time
 
 from .capacity import valid_number
+from . import autonomy
 from .ideas import field
+from .local_imports import input_refs
 from .meter import require_measurement
 from .output_contract import evaluation_file
 from .rules import (
@@ -82,15 +84,22 @@ class Rounds:
 
     def round_propose(self, c, a):
         c.project()
+        auto=autonomy.enabled(c)
+        if auto:
+            a=dict(a)
+            a.setdefault("timeout",7200)
+            a.setdefault("seconds_budget",a["timeout"])
+            a.setdefault("retries",3)
         v = c.get(a["variant"], "variant", a["revision"])
         idea = c.get(v["idea"], "idea")
         require(idea["status"] == "active" and v["status"] != "conflict", "想法未激活或存在冲突")
         require(v["commit"] == a["commit"], "提交已变化，请刷新", "STALE_REVISION")
         paths = c.repo.paths(v["commit"])
         cmd = python_args(a["command"])
-        dataset = relative_file(a["dataset"])
+        refs = input_refs(c, v["idea"], a)
+        dataset = a["dataset"] if "dataset" in refs else relative_file(a["dataset"])
         require(
-            cmd[0] in paths and dataset in paths, "入口或数据文件未锁定在此版本", "MISSING_INPUT"
+            cmd[0] in paths and (dataset in paths or "dataset" in refs), "入口或数据文件未锁定在此版本", "MISSING_INPUT"
         )
         space = a["space"]
         require(isinstance(space, dict) and len(space) <= 12, "搜索空间应为参数名到候选列表的映射")
@@ -116,10 +125,10 @@ class Rounds:
         require(
             not seed_flag or re.fullmatch("--[A-Za-z][A-Za-z0-9_-]+", seed_flag), "种子参数无效"
         )
-        timeout = integer(a["timeout"], 1, 604800 if a["device"] == "gpu" else 1800, "每次秒数")
+        timeout = integer(a["timeout"], 1, 604800 if a["device"] == "gpu" else (7200 if auto else 1800), "每次秒数")
         limit = integer(a["max_count"], 1, 100, "最大组合数")
         seconds = integer(
-            a["seconds_budget"], timeout, 2592000 if a["device"] == "gpu" else 86400, "累计秒数"
+            a["seconds_budget"], timeout, 2592000 if a["device"] == "gpu" else (720000 if auto else 86400), "累计秒数"
         )
         retries = integer(a["retries"], 0, 10, "重试预算")
         device = a["device"]
@@ -136,7 +145,7 @@ class Rounds:
         inputs = {}
         for k in ("method", "protocol", "split", "environment", "weights", "stop_rule"):
             inputs[k] = field(a, k, 1300)
-        if inputs["weights"] not in ("none", "无"):
+        if inputs["weights"] not in ("none", "无") and "weights" not in refs:
             require(
                 relative_file(inputs["weights"]) in paths, "缺少冻结的权重输入", "MISSING_INPUT"
             )
@@ -203,7 +212,7 @@ class Rounds:
             idea_revision=idea["revision"],
             command=cmd,
             dataset=dataset,
-            dataset_blob=paths[dataset][1],
+            dataset_blob=refs["dataset"]["version"] if "dataset" in refs else paths[dataset][1],
             space=space,
             target=target,
             seed=seed,
@@ -222,6 +231,16 @@ class Rounds:
         # 冻结有序清单。允许提出稀疏组合，不允许审批后扩成笛卡尔积。
         if outputs:
             plan["evaluation_files"] = outputs
+        if refs:
+            plan["input_refs"] = refs
+        results = a.get("output_files", [])
+        if results:
+            require((device == "cpu" or (auto and self.gpu_profile)) and not outputs and isinstance(results,list)
+                    and len(results)<=32 and all(isinstance(n,str) and relative_file(n)==n
+                    and "/" not in n and not n.startswith(".") for n in results)
+                    and len(set(results)) == len(results),
+                    "请填写最多 32 个不重名的输出文件名，不能与重建评价文件混用")
+            plan["output_files"]=results
         candidates = a.get("candidates", configs(plan))
         require(
             isinstance(candidates, list) and 0 < len(candidates) <= limit,
@@ -240,6 +259,26 @@ class Rounds:
             config_args(plan, conf)
         require(len({fingerprint(x) for x in candidates}) == len(candidates), "候选重复")
         plan["candidates"] = candidates
+        if auto and device=="gpu" and self.gpu_profile:
+            from .meter import number,as_seconds
+            if plan.get("hours") is not None:
+                number(plan["hours"],"预计小时",0.000001)
+            memory=number(a.get("memory_mib") or 4096,"显存 MiB",128,self.gpu_profile["total"]-1024,True)
+            checkpoint=number(a.get("checkpoint_mib",128),"检查点大小",1,4096,True)
+            cap=as_seconds(a["gpu_budget"]) if a.get("gpu_budget") is not None else seconds
+            cap=min(cap,seconds,autonomy.GPU_SECONDS)
+            policy=a.get("evidence_policy",{})
+            require(isinstance(policy,dict),"请填写验证协议")
+            if policy:
+                number(policy.get("window"),"对照窗口",2,100,True)
+                number(policy.get("delta"),"改善阈值",0)
+                field(policy,"metric",80)
+                require(type(policy.get("higher")) is bool,"请标明指标方向")
+            plan.update(memory_mib=memory,gpu_profile=self.gpu_profile["key"],gpu_seconds=cap,
+                        checkpoint_mib=checkpoint,evidence_policy=policy,gpu=self.gpu_profile["name"])
+            plan["seconds_budget"]=max(seconds,timeout*len(candidates))
+        if auto:
+            return autonomy.schedule(self,c,plan,a,len(done)+1,parent)
         rec = c.create(
             "round",
             {
@@ -306,6 +345,10 @@ class Rounds:
         )
 
     def _candidate(self, c, r, config):
+        if r.get("autonomous"):
+            frozen=autonomy.auto_scope(c,r)
+            require(any(fingerprint(config)==fingerprint(x) for x in frozen["candidates"]),"候选不在冻结范围","SCOPE_DENIED")
+            return
         d = c.get(r["decision"], "decision")
         selected = r.get("selected", [])
         require(
@@ -315,6 +358,8 @@ class Rounds:
             and r.get("approval_hash") == fingerprint([d["signature"], selected])
             and fingerprint(d["details"]) == d["signature"] == r["signature"]
             and d["details"].get("evaluation_files", []) == r.get("evaluation_files", [])
+            and d["details"].get("input_refs", {}) == r.get("input_refs", {})
+            and d["details"].get("output_files", []) == r.get("output_files", [])
             and all(r.get(k) == v for k, v in d["details"].items())
             and r["candidates"] == (d["details"].get("candidates") or configs(r))
             and any(fingerprint(r["candidates"][k - 1]) == fingerprint(config) for k in selected),
@@ -325,7 +370,7 @@ class Rounds:
     def round_revoke(self, c, a):
         c.require_human()
         r = c.get(a["id"], "round", a["revision"])
-        require(r["status"] == "approved", "当前轮次未授权")
+        require(r["status"] in ("approved","authorized"), "当前轮次未授权")
         r = c.update(r, status="revoked")
         for job in c.items("task", round=r["id"]):
             self.cancel(c, job, "撤销轮次授权")
@@ -341,9 +386,12 @@ class Rounds:
             "NEEDS_APPROVAL",
         )
         paths = c.repo.paths(commit)
+        refs = input_refs(c,r["idea"],r)
+        require(refs == r.get("input_refs",{}), "引用版本已变化，请重新提案","STALE_REVISION")
+        blob = refs["dataset"]["version"] if "dataset" in refs else paths.get(r["dataset"], [None,None])[1]
         require(
             r["command"][0] in paths
-            and paths.get(r["dataset"], [None, None])[1] == r["dataset_blob"],
+            and blob == r["dataset_blob"],
             "缺少代码、数据或划分",
             "MISSING_INPUT",
         )
@@ -356,13 +404,16 @@ class Rounds:
                 "资产被修改、丢失或已弃用",
                 "MISSING_INPUT",
             )
+        if r.get("autonomous"):
+            autonomy.auto_scope(c,r)
+            return
         require(
             c.get(r["decision"], "decision")["status"] == "approved", "未获批准", "NEEDS_APPROVAL"
         )
 
     def _enqueue(self, c, r, config, previous=None, repair=None, deps=None, priority=0):
-        require(r["status"] == "approved", "请先批准此轮实验", "NEEDS_APPROVAL")
-        require(r["device"] == "cpu" or self.gpu_enforced, "训练设备准入受限", "CAPABILITY_MISSING")
+        require(r["status"] in ("approved","authorized"), "请先批准此轮实验", "NEEDS_APPROVAL")
+        require(r["device"] == "cpu" or (r.get("autonomous") and self.gpu_profile), "训练设备准入受限", "CAPABILITY_MISSING")
         self._candidate(c, r, config)
         require(
             previous is None and repair is None,
@@ -402,7 +453,12 @@ class Rounds:
             "task",
             dict(
                 **plan,
+                autonomous=bool(r.get("autonomous")),
+                retry_of=r.get("retry_of"),
+                stage=r.get("stage"),
                 evaluation_files=r.get("evaluation_files", []),
+                input_refs=r.get("input_refs", {}),
+                output_files=r.get("output_files", []),
                 round=r["id"],
                 commit=commit,
                 command=command,
@@ -436,10 +492,22 @@ class Rounds:
         p = c.project()
         require(not p["stopped"], "项目已停止")
         r = c.get(a["round"], "round", a["revision"])
-        require(r["status"] == "approved", "需要审批此轮实验", "NEEDS_APPROVAL")
+        if r.get("autonomous"):
+            autonomy.auto_scope(c,r)
+            require(not a.get("repair") and not a.get("previous"),"修复请用 retry_of 关联原任务，重新提交版本")
+            prior=c.items("task",round=r["id"])
+            if a.get("all") is True and len(prior)==len(r["candidates"]):
+                return {"tasks":[{k:v for k,v in t.items() if k!="lease"} for t in prior],"reused":True}
+            if a.get("config") is not None:
+                self._candidate(c,r,a["config"])
+                for t in prior:
+                    if fingerprint(t["config"])==fingerprint(a["config"]):
+                        return {**{k:v for k,v in t.items() if k!="lease"},"reused":True}
+        else:
+            require(r["status"] == "approved", "需要审批此轮实验", "NEEDS_APPROVAL")
         if c.auth["role"] != "human":
             require(
-                r["device"] == "cpu"
+                (r["device"] == "cpu" or (self.gpu_profile and r.get("autonomous")))
                 and (
                     c.auth.get("variant") == r["variant"]
                     or (c.auth.get("transport") == "t3-mcp" and c.auth["idea"] == r["idea"])
@@ -454,7 +522,7 @@ class Rounds:
             "CAPABILITY_MISSING",
         )
         require(
-            not any(g["status"] == "active" for g in c.items("batch")),
+            r.get("autonomous") or not any(g["status"] == "active" for g in c.items("batch")),
             "当前是限定批次，不能加入额外任务",
             "NEEDS_APPROVAL",
         )
@@ -477,9 +545,13 @@ class Rounds:
         require(not p["paused"] and not p["stopped"], "项目已暂停派发")
         r = c.get(t["round"], "round")
         require(
-            r["status"] == "approved" and r["signature"] == t["signature"], "轮次未获授权或已撤销"
+            r["status"] in ("approved","authorized") and r["signature"] == t["signature"], "轮次未获授权或已撤销"
         )
-        require(r["device"] == "cpu" and self.cpu_isolated, "当前没有受控执行器")
+        require(self.cpu_isolated and t["device"]==r["device"] and t["timeout"]==r["timeout"], "执行设备或时限不匹配")
+        if r["device"]=="gpu":
+            require(r.get("autonomous") and self.gpu_profile and r["gpu_profile"]==self.gpu_profile["key"] and not batch,
+                    "当前没有匹配的受控 GPU 执行器","CAPABILITY_MISSING")
+            c.store.space((2+len(r.get("output_files",[])))*r["checkpoint_mib"]*(1<<20))
         self._candidate(c, r, t["config"])
         require(t["commit"] == r["commit"], "提交与审批记录不一致", "STALE_REVISION")
         self._inputs(c, r, t["commit"])
@@ -489,6 +561,9 @@ class Rounds:
         require(not any(x.get("goal_hit") for x in c.items("task", round=r["id"])), "本轮已达目标")
         require(config_args(r, t["config"]) == t["command"], "启动配置与批准范围不同")
         outputs = r.get("evaluation_files", [])
+        require(t.get("input_refs",{}) == r.get("input_refs",{})
+                and t.get("output_files",[]) == r.get("output_files",[]),
+                "引用或输出超出批准范围","SCOPE_DENIED")
         require(
             t.get("evaluation_files", []) == outputs, "重建文件不在本次审批范围", "SCOPE_DENIED"
         )
@@ -509,6 +584,6 @@ class Rounds:
             require(
                 t["idea"] in batch["ideas"] and t["round"] in batch["rounds"], "超出授权批次范围"
             )
-        c.store.space((p.get("manifest") or {}).get("size", 0) + 3145728 + (len(outputs) << 20))
+        c.store.space((p.get("manifest") or {}).get("size", 0) + 3145728 + (len(outputs or r.get("output_files",[])) << 20))
         c.repo.verify_original(p.get("manifest"))
         return r

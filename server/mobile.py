@@ -17,11 +17,13 @@ import time
 from urllib.parse import urlencode
 
 from .rules import Problem, fingerprint, require, serial
+from .reviews import LABELS
 from .safety import scrub
 from .storage import now, secure_hash
 from .t3_bridge import T3, Bridge, Offline
 
 BASE = Path(__file__).resolve().parents[1]
+
 DAILY = Path.home() / "research-hub"
 TESTS = Path.home() / "research-hub-tests"
 
@@ -229,6 +231,7 @@ class Phone(Bridge):
         self.force = threading.Event()
         self.last_write = 0
         self.last_fingerprint = None
+        self.center_ready = False
         hub.phone = self
         self.repair()
 
@@ -248,7 +251,7 @@ class Phone(Bridge):
             connect_enabled=self.t3.connect,
             needs_pair=not active,
             device_hint=(hint or "")[:8],
-            thread_ready=bool(self.cfg.get("published")),
+            thread_ready=active and self.center_ready and bool(self.cfg.get("published")),
             reason=self.reason,
             last_sync=self.last_sync,
             pending=self.pending_count,
@@ -517,17 +520,26 @@ class Phone(Bridge):
                         ]
                     )
                 report.append("  \n".join(progress))
+                names = {i["id"]: plain(i["name"], 38) for i in ideas}
+                deliveries = {x["decision"]: x for x in c.items(self.delivery_kind)}
                 for d in c.items("decision", status="pending"):
                     if d["expires"] <= time.time():
                         continue
-                    sent = c.items(self.delivery_kind, decision=d["id"], status="sent")
-                    if sent:
-                        row = sent[-1]
+                    label = " · ".join(filter(None, (
+                        project_name, names.get(d["idea"]), LABELS.get(d["type"], "待审"),
+                        plain(d["title"]),
+                    )))
+                    row = deliveries.get(d["id"], {})
+                    if row.get("status") == "sent":
                         link = mobile_link(env, row["run"])
-                        links.append(
-                            "[" + project_name + " · " + plain(d["title"]) + "](" + link + ")"
-                        )
+                        links.append("[" + label + "](" + link + ")")
                         notices.append(row["run"])
+                    elif row.get("status") == "failed":
+                        links.append(label + "（手机详情投递失败，请在电脑研序查看）")
+                        notices.append("failed-" + d["id"])
+                    else:
+                        links.append(label + "（手机详情正在同步）")
+                        notices.append("queued-" + d["id"])
         count = len(links)
         head = f"## 研序 · {count} 项待处理"
         pending = (
@@ -540,7 +552,7 @@ class Phone(Bridge):
             )
         )
         if count:
-            pending += "\n\n点上方链接在 T3 内核对后决定。聊天回复不会执行审批。"
+            pending += "\n\n请打开对应链接核对并处理。聊天回复不会执行审批。"
         material = "## 项目进度\n\n" + ("\n\n".join(report) or "尚无项目。")
         mark = "YX-" + fingerprint([pending, material])[:10]
         material += "\n\n发送「刷新」查看最新待审与进度。  \n" + mark
@@ -551,7 +563,11 @@ class Phone(Bridge):
         doc, count, notices = self.summary()
         self.pending_count = count
         known = self.cfg.get("announced", [])
-        notify = not self.cfg.get("published") or set(notices) != set(known)
+        # 已读状态、审批结束、进度变化和队列轮询都不生成新的聊天提醒。
+        added = set(notices) - set(known)
+        notify = not self.cfg.get("published") or any(
+            not item.startswith("queued-") for item in added
+        )
         if (
             notify
             or self.last_fingerprint != doc["mark"]
@@ -564,10 +580,13 @@ class Phone(Bridge):
                 if notify:
                     require(response.get("delivered"), "摘要尚未送达")
                     self.persist(published=doc["mark"], announced=notices)
+                elif set(known) != set(notices):
+                    self.persist(announced=notices)
+                self.center_ready = bool(response.get("delivered") or response.get("ready"))
                 self.last_fingerprint = doc["mark"]
                 self.last_write = time.monotonic()
         self.last_sync = now()
-        self.reason = "会话已同步 · 在 App 发送「刷新」可查看最新进度"
+        self.reason = "已同步到 Windows「研序 · 科研中心 → 科研待审与进度」"
 
     def run(self, stop):
         pause = 3
@@ -580,10 +599,13 @@ class Phone(Bridge):
                     self.t3.sync()
                 if self.enabled and self.t3.valid:
                     disabled_written = False
-                    if not self.repaired or self.pending():
-                        self.poll()
-                    self.receipt()
-                    self.publish()
+                    try:
+                        if not self.repaired or self.pending():
+                            self.poll()
+                        self.receipt()
+                    finally:
+                        # 单个工作流故障不能阻止其他项目已就绪的链接发到收件会话。
+                        self.publish()
                     pause = 4
                 else:
                     self.reason = (
@@ -599,9 +621,11 @@ class Phone(Bridge):
                             self.expire(pid, key)
                     pause = 5
             except (Offline, Problem) as exc:
+                self.center_ready = False
                 self.reason = str(exc)[:110] + " · 本地待审已保留"
                 pause = min(45, pause * 1.5)
             except Exception as exc:
+                self.center_ready = False
                 self.reason = "手机同步待复查 · " + type(exc).__name__
                 pause = 12
             for _ in range(int(pause * 4)):

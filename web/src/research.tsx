@@ -315,9 +315,41 @@ function Decide({ d }: any) {
     >
       {pending(item) && <Note>在已配对的 T3 客户端核实本次范围并作出决定。普通聊天不会触发授权。</Note>}
       {item.type === 'reconstruction' && <ReconstructionScope request={item} />}
+      {item.import_info && (
+        <div className="source">
+          <Pair k="Windows 来源" v={item.details.source} />
+          <Pair
+            k="导入状态"
+            v={
+              {
+                ready: item.import_info.path?.startsWith('ref:') ? '只读引用就绪' : '快照可读',
+                queued: '已批准，正在处理',
+                unavailable: '恢复后需重新导入',
+              }[item.import_info.status] || label(item.import_info.status)
+            }
+          />
+          <Pair k="纳入范围" v={item.details.included + ' 个文件 · ' + item.details.bytes + ' 字节'} />
+          {item.import_info.path && (
+            <Pair
+              k={item.import_info.path.startsWith('ref:') ? '只读引用' : 'WSL 快照'}
+              v={<code>{item.import_info.path}</code>}
+            />
+          )}
+          {item.import_info.reason && <Note tone="warn">{item.import_info.reason}</Note>}
+          {item.import_info.files.length > 0 && (
+            <Data title="全部文件、校验值与排除原因" data={item.import_info.files} open />
+          )}
+        </div>
+      )}
       {candidates.length > 0 && (
         <>
           <Pair k="冻结版本" v={item.details.commit.slice(0, 12)} />
+          {item.details.input_refs && (
+            <Data title="只读引用与版本" data={item.details.input_refs} open />
+          )}
+          {item.details.output_files && (
+            <Pair k="独立输出文件" v={item.details.output_files.join('、')} />
+          )}
           <Pair k="总预算" v={item.details.seconds_budget + ' 秒'} />
           {candidates.map((v, n) => (
             <div key={n} className="yxCandidate">
@@ -335,7 +367,11 @@ function Decide({ d }: any) {
         </>
       )}
       {item.note && <Note>{item.note}</Note>}
-      <Data title="完整申请" data={item.details} open={!candidates.length && item.type !== 'reconstruction'} />
+      <Data
+        title="完整申请"
+        data={item.details}
+        open={!candidates.length && item.type !== 'reconstruction'}
+      />
       <Data title="投递记录" data={s.delivery.filter((x) => x.decision === d.id)} />
     </Dialog>
   )
@@ -375,7 +411,7 @@ function Connect({ i = null, v = null }: any) {
           </Submit>
         </>
       )}
-      {binding?.mode === 't3' && i && !s.t3.wake && (
+      {binding?.mode === 't3' && i && !s.autonomous && !s.t3.wake && (
         <>
           <h3>交互期间自动唤起</h3>
           <Note tone="warn">
@@ -531,58 +567,148 @@ function MeasureForm({ idea, variant }: any) {
           </b>
           <Pair k="每个 Epoch" v={estimate.epoch_seconds + ' 秒'} />
           <Pair k="预计耗时" v={durationYX(estimate.wall_seconds)} />
-          <Pair k="总 GPU 时" v={(estimate.gpu_seconds / 3600).toFixed(3) + ' 卡时'} />
+          <Pair
+            k="预计算力"
+            v={gpuHours(estimate.gpu_hours ?? estimate.gpu_seconds / 3600) + ' GPU 小时'}
+          />
           <Pair k="建议预留（含 15% 余量）" v={durationYX(estimate.suggested_seconds)} />
         </section>
       )}
     </Dialog>
   )
 }
+function gpuHours(hours: number) {
+  return Number(hours.toFixed(6)).toString()
+}
+function ProbeLimitForm({ i, sim }: any) {
+  const { act } = ui()
+  const meter = sim ? i.sim_meter : i.meter
+  const [hours, setHours] = state<number | null>(Number(gpuHours(meter.total)))
+  const occupied = Math.round((meter.used + meter.reserved) * 3600)
+  const value = hours === null ? -1 : Math.floor(hours * 3600 + 1e-9)
+  const invalid =
+    hours === null ||
+    !Number.isFinite(hours) ||
+    hours < 0 ||
+    hours > 1000000 ||
+    (value === 0 && hours > 0)
+  const below = value < occupied
+  return (
+    <Dialog
+      title="调整测算额度"
+      sub={i.name + (sim ? ' · 演练账户' : ' · 真实账户')}
+      actions={
+        <Submit
+          disabled={invalid || below || value === Math.round(meter.total * 3600)}
+          onClick={() =>
+            act(
+              'review.request',
+              { kind: 'probe_limit', params: { idea: i.id, simulated: sim, hours, before: meter } },
+              '已提交到 T3，批准后更新总额度'
+            )
+          }
+        >
+          提交 T3 审批
+        </Submit>
+      }
+    >
+      <Pair k="当前总额度" v={gpuHours(meter.total) + ' GPU 小时'} />
+      <Num
+        title="新总额度（GPU 小时）"
+        value={hours}
+        set={setHours}
+        min={0}
+        max={1000000}
+        step="any"
+        hint="可输入小数。新总额包含此前追加的额度，已用与预占不清零。"
+      />
+      <div className="actions">
+        {[0.5, 1, 2, 4].map((n) => (
+          <B key={n} onClick={() => setHours(n)}>
+            {n === 1 ? '默认 1 小时' : n + ' 小时'}
+          </B>
+        ))}
+      </div>
+      {invalid ? (
+        <Note tone="warn">请输入有效的非负小时数。</Note>
+      ) : below ? (
+        <Note tone="warn">新总额度不能低于已用和预占合计的 {gpuHours(occupied / 3600)} GPU 小时。</Note>
+      ) : (
+        <Pair k="批准后可用" v={gpuHours((value - occupied) / 3600) + ' GPU 小时'} />
+      )}
+      <Note>仅调整所选 Idea 的测算额度，需本人批准。不会启动实验。</Note>
+    </Dialog>
+  )
+}
 function ExtendForm({ i, sim }: any) {
   const { act } = ui()
-  const [f, set, b] = useForm({ seconds: 60, reason: '' })
+  const [f, set, b] = useForm({ hours: 0.5, reason: '' })
   return (
     <Dialog
       title="申请追加测算额度"
       sub={i.name + (sim ? ' · 演练账户' : ' · 真实账户')}
       actions={
         <Submit
-          disabled={!f.reason.trim()}
+          disabled={!f.reason.trim() || !(f.hours >= 1 / 3600 && f.hours <= 24)}
           onClick={() => act('probe.extend', { idea: i.id, simulated: sim, ...f }, '已提交到 T3')}
         >
           提交 T3 审批
         </Submit>
       }
     >
-      <Num title="追加 GPU 秒" min={1} max={86400} {...b('seconds')} />
+      <Num
+        title="追加额度（GPU 小时）"
+        min={0}
+        max={24}
+        step="any"
+        hint="在当前总额上增加，单次最多追加 24 GPU 小时。"
+        {...b('hours')}
+      />
       <FieldInput title="测算依据和追加原因" area={3} {...b('reason')} />
     </Dialog>
   )
+}
+function StorageReadout({disk}: any) {
+  if (!disk || disk.unavailable) return <Note>暂时无法核实磁盘容量，等待重新采样。</Note>
+  const gib = (bytes) => (bytes / 1073741824).toFixed(1) + ' GiB'
+  return <>
+    <Pair k="每个 Idea 初始计划" v="100 GB · 按需追加" />
+    <Pair k="项目和测试共用" v={disk.limit == null ? "按实际空间分配" : gib(disk.limit)} />
+    {disk.windows_drive && <Pair k={disk.windows_drive+' 所在盘空闲'} v={gib(disk.windows_free)} />}
+    <Pair k="WSL 文件系统空闲" v={gib(disk.wsl_free)} />
+    <Pair k="保留空间" v={gib(disk.reserve)} />
+    <Pair k="当前可新增" v={gib(disk.remaining)} />
+    <small>WSL 位于 Windows 磁盘内，两处空闲空间不能相加。</small>
+  </>
 }
 function ResearchCompute() {
   const { p, s, open, go } = ui()
   const [id, pick] = state(''),
     [kind, toggle] = state('real')
+  const [variant, choose] = state('')
   const i = named(s.idea, id) || s.idea[0]
   if (!i)
     return (
-      <Empty icon="chip" title="尚无可测算的想法" sub="每个想法有独立的 600 GPU 秒测算额度。">
+      <Empty icon="chip" title="尚无可测算的想法" sub="选择已登记的研究方向查看用量。">
         <B onClick={() => go('graph')}>查看想法</B>
       </Empty>
     )
-  const sim = kind === 'sim',
+  const sim = p.fixture && kind === 'sim',
     meter = sim ? i.sim_meter : i.meter
+  if (meter?.unit !== 'GPU 小时') return <Note>正在更新测算额度，请在服务重启后刷新看板。</Note>
   const records = s.probe.filter((x) => x.idea === i.id && x.simulated === sim).reverse()
   const jobs = s.wake.filter((x) => x.idea === i.id).reverse()
   const vars = s.variant.filter((v) => v.idea === i.id)
-  const total = meter.base + meter.added
-  const [variant, choose] = state('')
+  const total = meter.total
   const v = named(vars, variant) || vars[0]
   const latest = records.find((r) => r.estimate)?.estimate
-  const ratio = Math.floor((meter.remaining / total) * 100)
+  const ratio = total > 0 ? Math.floor((meter.remaining / total) * 100 + 1e-9) : 0
+  const change = s.decision.find(
+    (d) => d.type === 'probe_limit' && d.idea === i.id && d.details.simulated === sim && pending(d)
+  )
   return (
     <>
-      <Head title="算力与调度" sub="测算按 GPU 秒累计。一个想法的所有方案共享余额，换会话不会重置。">
+      <Head title="算力与调度" sub={s.autonomous ? "每个 Idea 共 8 GPU 小时，训练、推理和评估共用。只在任务结束并确认释放后换卡。" : "每个 Idea 默认 1 GPU 小时。所有方案共享余额，换会话不会重置。"}>
         {p.fixture && (
           <Switch
             value={kind}
@@ -597,11 +723,16 @@ function ResearchCompute() {
       <div className="yxLayout">
         <div className="stack">
           <Panel
-            title="想法测算额度"
-            action={
-              <B icon="plus" onClick={() => open(<ExtendForm i={i} sim={sim} />)}>
-                申请追加
-              </B>
+            title={s.autonomous ? "本机验证累计额度" : "想法测算额度"}
+            action={!s.autonomous &&
+              <div className="actions">
+                <B icon="tune" tone="primary" onClick={() => open(<ProbeLimitForm i={i} sim={sim} />)}>
+                  调整额度
+                </B>
+                <B icon="plus" onClick={() => open(<ExtendForm i={i} sim={sim} />)}>
+                  申请追加
+                </B>
+              </div>
             }
           >
             <div className="padded detailStack">
@@ -619,15 +750,21 @@ function ResearchCompute() {
                   <b>{ratio}%</b>
                 </div>
                 <div>
-                  <small>{sim ? '演练余额' : '可用额度'} · GPU 秒</small>
+                  <small>{sim ? '演练余额' : '可用额度'} · GPU 小时</small>
                   <h2>
-                    {meter.remaining} <em>/ {total}</em>
+                    {gpuHours(meter.remaining)} <em>/ {gpuHours(total)}</em>
                   </h2>
                   <small>
-                    已用 {meter.used}　预占 {meter.reserved}　追加 {meter.added}
+                    已用 {gpuHours(meter.used)}　预占 {gpuHours(meter.reserved)}　追加{' '}
+                    {gpuHours(meter.added)}
                   </small>
                 </div>
               </div>
+              {change && (
+                <Note>
+                  调整至 {gpuHours(change.details.hours)} GPU 小时的申请待审。批准前沿用当前额度。
+                </Note>
+              )}
               {v && (
                 <>
                   <Select
@@ -648,10 +785,18 @@ function ResearchCompute() {
                   </div>
                 </>
               )}
+              {s.autonomous && <>
+                <StorageReadout disk={s.validation_policy.disk} />
+                <Pair k="API 费用" v="不限日额和阶段额度 · 无需自动对账" />
+                <Data title="本 Idea 分阶段费用记录" data={s.validation.filter(x=>x.idea===i.id && x.category==='cost')} />
+                <Pair k="续训已用 / 预占" v={gpuHours(meter.extension_used || 0)+" / "+gpuHours(meter.extension_reserved || 0)+" GPU 小时"} />
+                <Pair k="GPU 等待" v={s.task.filter(t=>t.idea===i.id && t.device==="gpu" && t.status==="queued").length+" 项"} />
+                <Data title="GPU 执行与等待记录" data={s.gpu_job.filter(x=>x.idea===i.id)} />
+              </>}
               <Note>
                 {sim
                   ? '演练使用手工测量样本，只用于核对计费和估算。'
-                  : '真实 GPU 执行尚未开放。单卡测算 10 分钟或双卡同时测算 5 分钟用完基础额度。'}
+                  : s.validation_policy?.gpu_live ? '已开启单卡训练、推理和评估。排队不扣时。额度用尽后须核对续训证据。' : '当前环境未开通 GPU 执行。'}
               </Note>
             </div>
           </Panel>
@@ -670,7 +815,7 @@ function ResearchCompute() {
                     </p>
                   </div>
                   <span>
-                    {x.charged} GPU 秒 <Icon name="right" />
+                    {gpuHours(x.charged / 3600)} GPU 小时 <Icon name="right" />
                   </span>
                 </button>
               ))
@@ -689,7 +834,10 @@ function ResearchCompute() {
               <div className="padded">
                 <Pair k="每轮训练" v={durationYX(latest.epoch_seconds)} />
                 <Pair k="预计时长" v={durationYX(latest.wall_seconds)} />
-                <Pair k="GPU 卡时" v={(latest.gpu_seconds / 3600).toFixed(3)} />
+                <Pair
+                  k="预计算力"
+                  v={gpuHours(latest.gpu_hours ?? latest.gpu_seconds / 3600) + ' GPU 小时'}
+                />
                 <Pair k="峰值显存" v={latest.peak_mib + ' MiB'} />
               </div>
             </Panel>

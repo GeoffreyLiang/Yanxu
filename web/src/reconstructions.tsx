@@ -404,12 +404,12 @@ function ReconstructionResults() {
                             onClick={() =>
                               act(
                                 'reconstruction.review',
-                                { id: v.id, revision: v.revision },
+                                { id: v.id, revision: v.revision, request_cleanup: true },
                                 '已重新提交到 T3'
                               )
                             }
                           >
-                            重新提交验收
+                            {s.autonomous ? '单独申请清理旧版' : '重新提交验收'}
                           </Submit>
                         )}
                     </div>
@@ -424,7 +424,7 @@ function ReconstructionResults() {
         <div className="padded detailStack">
           <p>1. 分配目录，在原模型环境中按示例运行重建。受管 CPU 实验可在提案中指定结果文件。</p>
           <p>2. 运行成功后查看新版文件，核对效果和旧版清单。</p>
-          <p>3. 在 T3 确认可用，研序复核文件后清理同组旧结果。</p>
+          <p>3. 自主验证交付不删除历史成果。只有另行发起清理并在 T3 确认删除范围后，才会清理旧文件。</p>
           <Note>
             失败、暂不采用或未确认时保留旧结果。模型权重、配置、日志、指标、数据集和已有目录不参与清理。
           </Note>

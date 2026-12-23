@@ -15,7 +15,7 @@ def handle(method, params):
         return {
             "protocolVersion": 1,
             "agentCapabilities": {"loadSession": True, "promptCapabilities": {}},
-            "agentInfo": {"name": "yanxu-offline", "version": "0.0.2"},
+            "agentInfo": {"name": "yanxu-offline", "version": "0.2.0"},
             "authMethods": [],
         }
     if method in ("session/new", "session/load", "session/resume"):
@@ -49,7 +49,7 @@ def handle(method, params):
 
 if __name__ == "__main__":
     if "--version" in sys.argv:
-        print("0.0.2")
+        print("0.2.0")
         sys.exit(0)
     for line in sys.stdin:
         msg = json.loads(line)

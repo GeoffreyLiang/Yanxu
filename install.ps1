@@ -32,7 +32,7 @@ function Find-YanxuT3 {
 
 if (Test-Path -LiteralPath $profileFile) {
     $profileData = Get-Content -LiteralPath $profileFile -Encoding UTF8 -Raw | ConvertFrom-Json
-    if ($profileData.installer -ne '0.0.2') { throw 'Existing local.json belongs to another installation. No changes made.' }
+    if ($profileData.installer -notin @('0.0.2','0.5.1')) { throw 'Existing local.json belongs to another installation. No changes made.' }
     $Distro = $profileData.distro
     $Port = $profileData.port
     $T3Port = $profileData.t3_port
@@ -43,6 +43,7 @@ if (-not $T3Exe) { $T3Exe = Find-YanxuT3 }
 $t3 = Get-Item -LiteralPath $T3Exe
 if ($t3.VersionInfo.FileVersion -notmatch '^0\.1\.17(\.0)?$') { throw 'Expected T3 Code 0.1.17 x64.' }
 $windowsPython = Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $windowsPython) { throw 'Windows Python 3 is required for host load and volume checks.' }
 function Convert-ToWslPathValue([string]$Value) {
     if ($Value -match '^[A-Za-z]:[\\/]') {
         return [string](& wsl.exe -d $Distro --exec wslpath -a -u $Value)
@@ -59,8 +60,8 @@ $settings = @{
     lab = $TestRoot
     port = $Port
     web = $T3Port
-    python = 'python.exe'
-    bin = $CodexBin
+    python = $windowsPython.Source
+    bin = if ($CodexBin) { Convert-ToWslPathValue $CodexBin } else { $null }
     offline = $Offline.IsPresent
     check = $CheckOnly.IsPresent
     localhost = $Localhost.IsPresent
@@ -90,8 +91,8 @@ try {
         try {
             $hub = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 2
             $envInfo = Invoke-RestMethod -Uri "http://127.0.0.1:$T3Port/.well-known/t3/environment" -TimeoutSec 2
-            if ($hub.ok -and $hub.product -eq 'research-hub' -and $hub.version -eq '0.0.2' -and $envInfo.serverVersion -eq '0.1.17' -and $envInfo.orchestrationProtocolVersion -eq 2) {
-                Write-Output 'YANXU_HEALTHY 0.0.2 / T3 0.1.17. Desktop pairing and provider sign-in are separate.'
+            if ($hub.ok -and $hub.product -eq 'research-hub' -and $hub.version -eq '0.5.1' -and $envInfo.serverVersion -eq '0.1.17' -and $envInfo.orchestrationProtocolVersion -eq 2) {
+                Write-Output 'YANXU_HEALTHY 0.5.1 / T3 0.1.17. Desktop pairing and provider sign-in are separate.'
                 $cfg = Get-Content -LiteralPath $profileFile -Encoding UTF8 -Raw | ConvertFrom-Json
                 if ($cfg.localhost -eq $true) { Write-Output "http://localhost:$Port/" }
                 else { Write-Output 'Open via .\ops\research.ps1 -Action open' }

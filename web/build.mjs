@@ -9,6 +9,7 @@ const modules = [
   'base',
   'research',
   'phone',
+  'providers',
   'compare',
   'main',
   'home',
@@ -44,7 +45,7 @@ writeFileSync(path.join(target, 'app.js'), js)
 writeFileSync(path.join(target, 'NOTICE.txt'), notices.join('\n\n'))
 writeFileSync(
   path.join(target, 'app.css'),
-  ['app', 'research', 'phone']
+  ['app', 'research', 'phone', 'providers']
     .map((x) => readFileSync(path.join(web, 'src', x + '.css'), 'utf8'))
     .join('\n')
 )
