@@ -110,7 +110,7 @@ function OutputLocation({ item }: any) {
     " infer.py --output '{output}'"
   return (
     <Dialog title={v.version + ' · 输出目录'} sub={v.model + ' / ' + v.dataset + ' / ' + v.split} wide>
-      {v.local.windows && (
+      {v.local.windows && s.platform!=='windows' && (
         <Switch
           value={os}
           set={setOS}

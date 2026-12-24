@@ -236,11 +236,14 @@ class ValidationCases:
         for k in ("cpu", "memory"):
             x = self.h.load["scopes"][0]
             x[k] = 79
-            self.assertTrue(load_guard.limit(self.h.load, 1))
+            self.assertFalse(load_guard.limit(self.h.load))
             x[k] = 80
             self.assertTrue(load_guard.limit(self.h.load))
+            self.assertEqual(
+                bool(load_guard.limit(self.h.load, running=True)), k == "memory"
+            )
             x[k] = 20
-        self.assertFalse(load_guard.limit(self.h.load, 2))
+        self.assertFalse(load_guard.limit(self.h.load))
         for i in (self.i, self.j):
             self.propose(self.variant(dict(id=i, revision=1)))
         x["cpu"] = 80
@@ -248,6 +251,31 @@ class ValidationCases:
         self.assertEqual([t["status"] for t in self.snap()["task"]], ["queued"] * 2)
         x["cpu"] = 20
         self.assertTrue(all(t["status"] == "succeeded" for t in self.finish()["task"]))
+
+    def test_V22_host_cpu_unlimited(self):
+        self.autonomous_fixture()
+        v = self.variant(dict(id=self.i, revision=1))
+        v = self.save(
+            v,
+            {
+                "main.py": "import json,time;time.sleep(1); print(json.dumps({'metrics': {'ok':1}}))"
+            },
+        )
+        for n in range(9):
+            self.propose(v, seed=n)
+        reading = self.h.load["scopes"][0]
+        reading["cpu"] = 79.9
+        self.h.load["at"] = time.time()
+        self.h.tick()
+        self.assertEqual(sum(t["status"] == "leased" for t in self.snap()["task"]), 9)
+        reading["cpu"] = 86
+        self.propose(v, seed=20)
+        self.h.tick()
+        self.assertEqual(self.snap()["task"][-1]["status"], "queued")
+        self.until(lambda s: all(t["status"] == "succeeded" for t in s["task"][:-1]))
+        reading["cpu"] = 20
+        self.h.load["at"] = time.time()
+        self.assertEqual(self.finish()["task"][-1]["status"], "succeeded")
 
     def test_V05_failure_limit(self):
         self.autonomous_fixture()
@@ -306,6 +334,148 @@ class ValidationCases:
             gpu.advance(c, a["id"], 10800, released=True)
             self.assertEqual(gpu.dispatch(self.h, c.db, 10800)[0]["id"], b["id"])
             self.assertEqual(meter.account(c, self.j, True)["used"], 0)
+
+    def test_GPU_lock_separates_groups_and_training(self):
+        from server import gpu_live, rules
+
+        path = self.tmp / "cuda.lock"
+        with gpu_live.device_lock(path, "group1"), gpu_live.device_lock(path, "group1"):
+            with self.assertRaises(BlockingIOError), gpu_live.device_lock(path):
+                pass
+            with self.assertRaises(rules.Problem), gpu_live.device_lock(path, "other"):
+                pass
+        with gpu_live.device_lock(path):
+            with (
+                self.assertRaises(BlockingIOError),
+                gpu_live.device_lock(path, "group1"),
+            ):
+                pass
+
+    def test_GPU_share_limits_and_memory(self):
+        from server import gpu_live as live, rules
+
+        self.h.gpu_profile = dict(uuid="card")
+        job = dict(
+            idea="A",
+            uuid="card",
+            status="running",
+            baseline=16000,
+            cohort="g",
+            memory_mib=4096,
+        )
+        plan = dict(purpose="evaluation", memory_mib=8192)
+        self.assertTrue(live.can_join(self.h, [job, job], job, plan))
+        self.assertFalse(live.can_join(self.h, [job] * 3, job, plan))
+        self.assertFalse(live.shareable(self.h, job, dict(plan, memory_mib=8193)))
+        self.assertFalse(live.shareable(self.h, dict(job, extension="d"), plan))
+        for purpose in ("training", "finetune", "validation", "optimization"):
+            self.assertFalse(
+                live.can_join(self.h, [job], job, dict(plan, purpose=purpose))
+            )
+        with (
+            patch.object(
+                live, "query", return_value=dict(uuid="card", free=13000)
+            ) as probe,
+            patch.object(live, "peer_child", return_value={"pid": 33}),
+            patch.object(live, "known_handles", return_value=True),
+        ):
+            self.assertEqual(live.capacity(self.h, None, [job, job])[0], 5760)
+            probe.return_value["free"] = 1000
+            self.assertEqual(live.capacity(self.h, None, [job])[0], 1000)
+            for status in ("unknown", "releasing", "reserved"):
+                with self.assertRaises(rules.Problem):
+                    live.capacity(self.h, None, [dict(job, status=status)])
+            with self.assertRaises(rules.Problem):
+                live.capacity(self.h, None, [dict(job, cohort=None)])
+
+    def test_GPU_no_backfill_ahead_of_exclusive(self):
+        from server import gpu_live as live
+
+        self.autonomous_fixture()
+        self.h.gpu_profile = dict(key="ok", uuid="card", name="test", total=32000)
+        v = self.variant(dict(id=self.i, revision=1))
+        train = self.propose(
+            v, device="gpu", purpose="training", memory_mib=12000, checkpoint_mib=2
+        )
+        self.propose(
+            v, device="gpu", purpose="inference", memory_mib=4096, checkpoint_mib=2
+        )
+        with (
+            self.tx(True) as c,
+            patch.object(live, "capacity", return_value=(9000, None, [])) as capacity,
+        ):
+            self.assertIsNone(live.select(self.h, c.db))
+            capacity.return_value = (25000, None, [])
+            self.assertEqual(live.select(self.h, c.db), train["task_ids"][0])
+
+    def test_GPU_shared_ledger_and_deadlines(self):
+        from server import gpu_live as live
+
+        self.autonomous_fixture()
+        job = dict(
+            idea=self.i,
+            uuid="card",
+            status="running",
+            cohort="g",
+            simulated=False,
+            round="r",
+            charged=5,
+            clock_start=100,
+            elapsed=5,
+            seconds=12,
+            reserved=7,
+        )
+        second = dict(job, clock_start=103, elapsed=2, charged=2, seconds=6, reserved=4)
+        self.assertEqual(meter.gpu_usage([job, second]), (5, 7))
+        self.assertEqual(meter.gpu_usage([job, dict(second, idea=self.j)]), (7, 11))
+        self.assertEqual(meter.gpu_usage([job, dict(second, uuid="other")]), (7, 11))
+        ended = dict(job, status="closed", reserved=0)
+        self.assertEqual(
+            meter.gpu_usage([ended, dict(ended, clock_start=103.25)]), (9, 0)
+        )
+        self.assertEqual(
+            meter.gpu_usage([ended, dict(ended, clock_start=120)]), (10, 0)
+        )
+        with self.tx(True) as c:
+            c.create(
+                "probe",
+                dict(idea=self.i, simulated=False, status="closed", charged=28800 - 12),
+            )
+            c.create("gpu_job", job)
+            c.create("gpu_job", second)
+            usage = meter.account(c, self.i)
+            self.assertEqual(usage["remaining"], 0)
+            self.assertEqual(round(usage["reserved"] * 3600), 7)
+            t = dict(idea=self.i, timeout=60)
+            r = dict(id="r", gpu_seconds=10)
+            self.assertEqual(live.allowance(c, t, r, at=106), 4)
+            self.assertEqual(live.allowance(c, t, dict(r, id="new"), at=106), 6)
+            self.assertEqual(live.allowance(c, t, r, at=112), 0)
+
+    def test_GPU_unverified_peer_or_release(self):
+        from server import gpu_live as live
+
+        card = dict(uuid="card", free=16000)
+        row = dict(uuid="card", baseline=20000)
+        with patch.object(live, "driver_handles", return_value=[]):
+            self.assertFalse(live.release_verified(None, row, {}, card))
+            self.assertTrue(
+                live.release_verified(None, row, {}, dict(card, free=20000))
+            )
+            with patch.object(live, "group_exists", return_value=True):
+                self.assertFalse(
+                    live.release_verified(None, row, {}, dict(card, free=20000))
+                )
+        child = dict(pid=33, group=33, start="4", boot="c", state="S")
+        with (
+            patch.object(live, "driver_handles", return_value=[34]),
+            patch.object(live.os, "getpgid", return_value=33),
+            patch.object(live, "process", return_value=child),
+        ):
+            self.assertFalse(live.known_handles([]))
+            self.assertTrue(live.known_handles([child]))
+            self.assertFalse(live.known_handles([dict(child, start="5")]))
+            self.assertFalse(live.known_handles([dict(child, boot="old")]))
 
     def test_V08_usage(self):
         self.autonomous_fixture()

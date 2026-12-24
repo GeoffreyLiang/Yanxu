@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import secrets
 import sqlite3
 import threading
@@ -13,7 +14,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import __version__
-
 from .engine import authenticate_agent
 from .pairing import Pairing
 from .reports import markdown
@@ -215,6 +215,7 @@ class Handler(BaseHTTPRequestHandler):
                     "product": "research-hub",
                     "protocol": 1,
                     "version": __version__,
+                    "platform": "windows" if os.name=="nt" else "linux",
                 }
             )
         if not post and path in ("/", "/index.html", "/app.js", "/app.css", "/mark.svg"):

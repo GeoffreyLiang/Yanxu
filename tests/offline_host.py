@@ -35,7 +35,10 @@ class Synthetic(BaseHTTPRequestHandler):
         if n <= 0 or n > 2**22:
             return self.send_error(400)
         raw = self.rfile.read(n)
-        if self.headers.get("Content-Encoding") == "zstd":
+        if self.headers.get("Content-Encoding") == "zstd" and os.name=="nt":
+            import zstandard
+            raw=zstandard.ZstdDecompressor().decompress(raw,max_output_size=4<<20)
+        elif self.headers.get("Content-Encoding") == "zstd":
             import ctypes
 
             lib = ctypes.CDLL("libzstd.so.1")

@@ -34,6 +34,11 @@ def allocate(store, pid, key, *, external=True):
 @contextlib.contextmanager
 def directory(root, *parts):
     """逐层打开目录描述符。即使上层目录被替换，后续操作仍在原目录内。"""
+    if os.name=="nt":
+        from .win_files import directory as win_dir
+        with win_dir(root,*parts) as handle:
+            yield handle
+        return
     flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
     fd = os.dup(root) if isinstance(root, int) else os.open(root, flags)
     try:
@@ -49,6 +54,9 @@ def directory(root, *parts):
 
 
 def _open(folder, name):
+    if os.name=="nt":
+        from .win_files import regular, piece
+        return os.fdopen(regular(folder/piece(name)),"rb")
     info = os.stat(name, dir_fd=folder, follow_symlinks=False)
     identity(info)
     require(info.st_dev == os.fstat(folder).st_dev, "结果文件越界", "SCOPE_DENIED")
@@ -76,9 +84,16 @@ def _check_file(folder, name, file, claimed=False):
         return before
 
 
+def _stat(parent,name):
+    if os.name=="nt":
+        from .win_files import info
+        return info(parent,name)
+    return os.stat(name,dir_fd=parent,follow_symlinks=False)
+
+
 def _exists(parent, name):
     try:
-        os.stat(name, dir_fd=parent, follow_symlinks=False)
+        _stat(parent,name)
         return True
     except FileNotFoundError:
         return False
@@ -125,7 +140,7 @@ def collect_task(store, pid, key, names):
             require(evaluation_file(name) and "/" not in name, "受管结果名称异常")
             with _open(parent, name) as f:
                 stamp = identity(os.fstat(f.fileno()))
-                require(stamp[2] <= 1 << 20, "受管 CPU 结果超过单个文件大小上限")
+                require(stamp[2] <= ((10 << 30) if getattr(store,"autonomous",False) else (1 << 20)), "CPU 结果超过单文件上限")
                 files.append({"path": name, **measure(f), "stamp": list(stamp)})
     return files
 
@@ -150,7 +165,12 @@ def collect(store, pid, key):
 
 
 def _same(parent, name, stamp):
-    actual = identity(os.stat(name, dir_fd=parent, follow_symlinks=False))
+    if os.name=="nt":
+        # Windows path.stat() and fstat() report different ctime semantics.
+        with _open(parent,name) as stream:
+            actual=identity(os.fstat(stream.fileno()))
+    else:
+        actual = identity(_stat(parent,name))
     require(actual == stamp, "文件在复核后发生变化，已停止清理", "STALE_REVISION")
 
 
@@ -183,6 +203,8 @@ def retire(store, pid, versions, before_delete, *, resume=False):
         checked = []
         for i, (item, files) in enumerate(versions):
             require(fingerprint(files) == item["digest"], "登记清单摘要已改变", "STALE_REVISION")
+            if os.name=="nt" and item.get("windows_stamps"):
+                files=[dict(f,stamp=item["windows_stamps"][f["path"]]) for f in files]
             try:
                 root = stack.enter_context(directory(store.root, *relative(pid, item["id"]).parts))
                 stamps = check_manifest(root, files, resume=resume and i > 0)
@@ -212,16 +234,22 @@ def retire(store, pid, versions, before_delete, *, resume=False):
                     claim = _claim(file)
                     if not _exists(root, claim):
                         _same(parent, name, stamp)
-                        os.rename(name, claim, src_dir_fd=parent, dst_dir_fd=root)
+                        if os.name=="nt":
+                            os.rename(parent/name,root/claim)
+                        else:
+                            os.rename(name, claim, src_dir_fd=parent, dst_dir_fd=root)
                     else:
                         require(resume, "清理暂存位置已占用，已保留原文件", "CONFLICT")
                     # 移入本版本私有区后再核对 inode。若遇到替换则保留现场，不删除替换物。
-                    taken = os.stat(claim, dir_fd=root, follow_symlinks=False)
+                    taken = _stat(root,claim)
                     require(
                         stat.S_ISREG(taken.st_mode) and identity(taken)[:4] == stamp[:4],
                         "清理时文件被替换，已保留现场供核对",
                         "STALE_REVISION",
                     )
-                    os.unlink(claim, dir_fd=root)
+                    if os.name=="nt":
+                        (root/claim).unlink()
+                    else:
+                        os.unlink(claim, dir_fd=root)
                     removed += stamp[2]
         return removed

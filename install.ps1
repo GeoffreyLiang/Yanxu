@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Distro = 'Ubuntu',
     [string]$T3Exe,
@@ -32,7 +32,7 @@ function Find-YanxuT3 {
 
 if (Test-Path -LiteralPath $profileFile) {
     $profileData = Get-Content -LiteralPath $profileFile -Encoding UTF8 -Raw | ConvertFrom-Json
-    if ($profileData.installer -notin @('0.0.2','0.5.1')) { throw 'Existing local.json belongs to another installation. No changes made.' }
+    if ($profileData.installer -notin @('0.0.2','0.5.1','0.6.0')) { throw 'Existing local.json belongs to another installation. No changes made.' }
     $Distro = $profileData.distro
     $Port = $profileData.port
     $T3Port = $profileData.t3_port
@@ -91,8 +91,8 @@ try {
         try {
             $hub = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 2
             $envInfo = Invoke-RestMethod -Uri "http://127.0.0.1:$T3Port/.well-known/t3/environment" -TimeoutSec 2
-            if ($hub.ok -and $hub.product -eq 'research-hub' -and $hub.version -eq '0.5.1' -and $envInfo.serverVersion -eq '0.1.17' -and $envInfo.orchestrationProtocolVersion -eq 2) {
-                Write-Output 'YANXU_HEALTHY 0.5.1 / T3 0.1.17. Desktop pairing and provider sign-in are separate.'
+            if ($hub.ok -and $hub.product -eq 'research-hub' -and $hub.version -eq '0.6.0' -and $envInfo.serverVersion -eq '0.1.17' -and $envInfo.orchestrationProtocolVersion -eq 2) {
+                Write-Output 'YANXU_HEALTHY 0.6.0 / T3 0.1.17. Desktop pairing and provider sign-in are separate.'
                 $cfg = Get-Content -LiteralPath $profileFile -Encoding UTF8 -Raw | ConvertFrom-Json
                 if ($cfg.localhost -eq $true) { Write-Output "http://localhost:$Port/" }
                 else { Write-Output 'Open via .\ops\research.ps1 -Action open' }

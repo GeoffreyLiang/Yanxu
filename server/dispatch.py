@@ -1,6 +1,8 @@
 """单一调度者与可恢复的 CPU 执行器。进程不以名称或未核对的 PID 为准。"""
 
 import json
+import os
+import sys
 import math
 import secrets
 import subprocess
@@ -65,7 +67,8 @@ def log_tail(folder, limit=700):
     for name in ("stderr", "stdout"):
         path = folder / name
         if path.is_file():
-            result.append(scrub(path.read_bytes()[:1048576].decode("utf8", "replace"))[:limit])
+            with path.open("rb") as stream:
+                result.append(scrub(stream.read(1048576).decode("utf8","replace"))[:limit])
     return "\n".join(result)[:limit]
 
 
@@ -190,6 +193,9 @@ class Dispatch:
             manifest=files,
         )
         job = {"marker": marker, "args": args, "timeout": t["timeout"]}
+        if os.name=="nt":
+            job["windows"]=dict(root=str(c.store.root),reserve=c.store.reserve,
+                                runtime=str(self.cpu_runtime) if not gpu else gpu["profile"]["runtime"])
         if t.get("input_refs"):
             job["input_refs"] = t["input_refs"]
             job["idea"] = t["idea"]
@@ -205,12 +211,17 @@ class Dispatch:
             if gpu:
                 job["gpu"]=gpu
                 job["files"]=list(dict.fromkeys([*job["files"],"best.pt","history.json"]))
+        if t.get("autonomous") and t["device"]=="cpu":
+            free=c.store.disk_status()["remaining"]
+            job["host_cpu"]=dict(prefix=str(self.cpu_runtime) if self.cpu_runtime else None,
+                                 file_bytes=min(10<<30,max(0,free-(4<<20))))
         atomic(folder / "job.json", job)
         leased = c.update(
             t,
             status="leased",
             reconstruction=output["id"] if output else None,
             gpu_job=gpu["id"] if gpu else None,
+            cpu_runtime=(self.cpu_runtime.name if self.cpu_runtime else "system") if t["device"]=="cpu" else None,
             lease=marker,
             leased=time.time(),
             reason="等待执行器登记",
@@ -254,13 +265,15 @@ class Dispatch:
                 f.write(now())
             try:
                 child = subprocess.Popen(
-                    ["/usr/bin/python3", "-I", "-B", str(self.worker_file)],
-                    env={"RESEARCH_JOB": t["lease"], "LANG": "C.UTF-8", "PATH": "/usr/bin:/bin"},
+                    [sys.executable if os.name=="nt" else "/usr/bin/python3", "-I", "-B", "-X","utf8", str(self.worker_file)],
+                    env=({**os.environ,"RESEARCH_JOB":t["lease"]} if os.name=="nt" else
+                        {"RESEARCH_JOB": t["lease"], "LANG": "C.UTF-8", "PATH": "/usr/bin:/bin"}),
                     cwd=folder,
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
-                    start_new_session=True,
+                    start_new_session=os.name!="nt",
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,
                 )
                 self.processes[t["id"]] = child
                 c.event("worker.spawned", tid)
@@ -281,14 +294,16 @@ class Dispatch:
         if t.get("gpu_job") and not gpu_live.progress(c,t,folder,result):
             return t
         why = result["reason"]
-        status = "cancelled" if why in ("expired", "cancelled") else "failed"
+        status = "cancelled" if why in ("expired", "cancelled", "gpu_expired") else "failed"
         metrics = {}
         note = {
             "cancelled": "已按要求停止",
             "expired": "交互或批次授权已结束",
+            "gpu_expired": "等待启动期间共享 GPU 额度已不足，未开始计算",
             "timeout": "达到单次时长上限",
             "crash": "程序异常退出",
             "environment": "执行器环境异常",
+            "disk": "可用空间或单文件输出达到安全边界，已停止",
             "input_changed": "只读引用缺失、变更或无法校验，请重新登记并申请实验",
         }.get(why, "结果不完整")
         failure = why if status == "failed" else None
@@ -466,7 +481,7 @@ class Dispatch:
                 go = folder / "go.json"
                 hold=""
                 if t.get("autonomous") and not t.get("gpu_job"):
-                    hold="研究者暂停" if c.project()["paused"] else load_guard.limit(self.load)
+                    hold="研究者暂停" if c.project()["paused"] else load_guard.limit(self.load,running=True)
                     if not hold and t.get("throttled") and time.time()-t.get("pressure_at",0)<5:
                         hold="等待负载稳定"
                     if hold!=t.get("throttled",""):
@@ -496,9 +511,8 @@ class Dispatch:
                     "OR (kind='batch' AND json_extract(data,'$.status') IN ('active','stopping'))) ORDER BY created"
                 )
             ]
-        launch = []
         active = 0
-        reserved = 0
+        dynamic = bool(self.store.autonomous)
         for pid in ids:
             with self.store.tx(True) as db:
                 c = self.sysctx(db, pid)
@@ -514,10 +528,9 @@ class Dispatch:
                                 c.update(t, status="unknown", reason="执行记录异常，隔离待核实")
                 self.review_batches(c)
                 for t in c.items("task"):
-                    if t["status"] in ACTIVE:
+                    if t["device"]=="cpu" and t["status"] in ACTIVE:
                         active+=1
-                        if t["status"]!="running" or not self.load or t["leased"]>=self.load["at"]-2:
-                            reserved+=1
+        launch=[]
         with self.store.tx(True) as db:
             chosen=gpu_live.select(self,db) if ids else None
         for pid in ids:
@@ -526,10 +539,12 @@ class Dispatch:
                 project = c.project()
                 if project["paused"] or project["stopped"]:
                     continue
+                if getattr(self,"closing",False):
+                    continue
                 if not c.items("task", status="queued"):
                     continue
-                scope = effective(c)
-                project_used = sum(1 for t in c.items("task") if t["status"] in ACTIVE)
+                scope = None if dynamic else effective(c)
+                project_used = sum(1 for t in c.items("task") if t["device"]=="cpu" and t["status"] in ACTIVE)
                 batches = c.items("batch", status="active")
                 batch = batches[0] if batches else None
                 for job in sorted(
@@ -539,7 +554,7 @@ class Dispatch:
                     if job.get("legacy_hold"):
                         continue
                     if job["device"]=="gpu" and job["id"]!=chosen:
-                        reason="等待显卡释放、预算或调度顺序"
+                        reason="等待显存、共享名额、独占顺序或 GPU 余额"
                     elif job.get("autonomous"):
                         if not autonomy.enabled(c):
                             reason="自主调度已关闭"
@@ -547,7 +562,7 @@ class Dispatch:
                             reason="等待旧批次结束"
                         else:
                             plan=c.get(job["round"],"round")
-                            reason=autonomy.branch_state(c,plan) or load_guard.limit(self.load,reserved+1)
+                            reason=autonomy.branch_state(c,plan)
                             if c.items("validation",idea=job["idea"],category="branch_stop",branch=plan["branch"]):
                                 reason="已结束此技术分支"
 
@@ -555,9 +570,11 @@ class Dispatch:
                         pass
                     elif not job.get("autonomous") and not batch and expires(c) <= time.time():
                         reason = "等待交互授权或指定批次"
-                    elif active >= scope[0]["effective"]["cpu"]:
+                    elif dynamic and (pressure:=load_guard.limit(self.load)):
+                        reason=pressure
+                    elif not dynamic and job["device"]=="cpu" and active >= scope[0]["effective"]["cpu"]:
                         reason = "全局 CPU 槽位已满"
-                    elif project_used >= effective(c, "task", job["id"])[-1]["effective"]["cpu"]:
+                    elif not dynamic and job["device"]=="cpu" and project_used >= effective(c, "task", job["id"])[-1]["effective"]["cpu"]:
                         reason = "项目或任务并行上限"
                     else:
                         try:
@@ -570,9 +587,9 @@ class Dispatch:
                             finally:
                                 db.execute("RELEASE attempt_lease")
                             launch.append((pid, locked["id"]))
-                            active += 1
-                            project_used += 1
-                            reserved+=1
+                            if job["device"]=="cpu":
+                                active += 1
+                                project_used += 1
                         except Problem as ex:
                             reason = ex.message
                         except (ValueError, OSError):

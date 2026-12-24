@@ -72,7 +72,7 @@ SCOPED = {
     "probe.status",
     "probe.extend",
 }
-EXPOSE = {"summary", "review_card", "attach", "research", "choices"}
+EXPOSE = {"summary", "review_card", "attach", "research", "choices", "workspace"}
 LOCAL_READ = {"local_preview", "local_read"}
 LOCAL_WRITE = {"local_import"}
 
@@ -98,7 +98,11 @@ def review_hint(c, b):
 def view(c, b, hub):
     imports = local_imports.summary(c, b.get("idea"))
     gpu_info={"available":bool(hub.gpu_profile),"device":hub.gpu_profile["name"] if hub.gpu_profile else None,
+              "sharing":hub.gpu_sharing if hub.gpu_profile else None,
               "reason":"" if hub.gpu_profile else hub.gpu_reason,"runtime":"Python 3.10 / PyTorch 2.8 CUDA 12.9" if hub.gpu_profile else None}
+    if getattr(hub.t3,"native",False):
+        if gpu_info["available"]:
+            gpu_info["runtime"]="Windows / PyTorch CUDA"
     if b["role"] == "manager":
         return {
             "local_imports": imports,
@@ -112,7 +116,7 @@ def view(c, b, hub):
         "reconstruction": "id series model dataset split version number revision status count bytes removed reason path",
         "variant": "id name revision status commit",
         "task": "id name status metrics seconds reason config commit",
-        "round": "id name status candidates selected device revision seconds_budget timeout commit",
+        "round": "id name status candidates selected device purpose memory_mib revision seconds_budget timeout commit",
         "decision": "id title status type selected",
         "memory": "id category text",
     }.items():
@@ -123,7 +127,7 @@ def view(c, b, hub):
         idea={k: i[k] for k in ("id", "name", "goal", "revision", "status", "conclusion")},
         budget=hub.probe_status(c, {"idea": i["id"]}),
         gpu_execution=gpu_info,
-        gpu_jobs=[{k:j.get(k) for k in ("task","kind_name","status","charged","reserved","start","deadline","outcome","checkpoint","extension")} for j in c.items("gpu_job",idea=i["id"],simulated=False)[-10:]],
+        gpu_jobs=[{k:j.get(k) for k in ("task","kind_name","mode","memory_mib","status","charged","reserved","start","deadline","outcome","checkpoint","extension")} for j in c.items("gpu_job",idea=i["id"],simulated=False)[-10:]],
         project=c.project()["name"],
         local_imports=imports,
         url=hub.t3.url,
@@ -132,6 +136,10 @@ def view(c, b, hub):
 
 
 def windows_access(hub):
+    if os.name=="nt" and getattr(hub.t3,"native",False):
+        from pathlib import Path
+        return {"windows_read":{"drives":[drive[0] for drive in os.listdrives() if Path(drive).is_dir()],
+                "instructions":"原生 Windows。可直接搜索和读取科研资料。运行实验请通过 round.propose 提交，原件禁止改写。"}}
     if not getattr(hub.t3, "presets", None) or hub.t3.provider:
         return {}
     drives = [letter.upper() for letter in "abcdefghijklmnopqrstuvwxyz"
@@ -241,8 +249,19 @@ def execute(hub, req):
                 c.event("t3.card_issued", r["id"], binding=b["id"])
             return {**scrub(card), "url": hub.t3.url}
         if operation == "summary":
-            return {**scrub(view(c, b, hub)), **windows_access(hub), **review_hint(c, b), "autonomous":getattr(c.store,"autonomous",False),
+            desktop_info={}
+            if getattr(hub.t3,"native",False):
+                from .win_workspace import describe
+                desktop_info["workspace"]=describe(c,b,hub.t3)
+            return {"cpu_execution":{"runtime":hub.cpu_runtime.name if hub.cpu_runtime else "system",
+                    "policy":"host_load" if getattr(c.store,"autonomous",False) else "legacy",
+                    "logical_cpus":os.cpu_count() if os.name=="nt" else len(os.sched_getaffinity(0)),
+                    "output_file_gib":10 if getattr(c.store,"autonomous",False) else None},
+                    **scrub(view(c, b, hub)), **desktop_info, **windows_access(hub), **review_hint(c, b), "autonomous":getattr(c.store,"autonomous",False),
                     "url": hub.t3.url}
+    if operation=="workspace":
+        from .win_workspace import draft
+        return draft(hub,auth,a)
     if operation in LOCAL_READ | LOCAL_WRITE:
         require(
             operation in auth["actions"],

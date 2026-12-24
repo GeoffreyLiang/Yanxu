@@ -662,29 +662,33 @@ class Lab(
             self.assertFalse(list(exported.rglob(".git")))
             clone = self.tmp / uid("clean")
             shutil.copytree(exported, clone)
-            out = works.standalone_check(clone)
+            out = works.standalone_check(clone,self.h.cpu_runtime)
             self.assertEqual(out["status"], "runnable")
             self.assertTrue(all(n > 0 for n in out["ablation_changed_rows"].values()))
             if w == s["work"][0]:
                 main = clone / "main.py"
-                src = main.read_text()
+                src = main.read_bytes().decode("utf8")
                 main.write_text(src.replace("if skip != 'chroma':", "if False:"))
-                ret = subprocess.run(
-                    worker.sandbox(clone, ["main.py"], 4), capture_output=True
-                )
+                if os.name=="nt":
+                    from server.win_host import classic_verify
+                    ret=classic_verify(clone,self.h.cpu_runtime,["main.py"])
+                else:
+                    ret = subprocess.run(
+                        worker.sandbox(clone, ["main.py"], 4), capture_output=True
+                    )
                 self.assertEqual(ret.returncode, 0)
-                bad = works.standalone_check(clone)
+                bad = works.standalone_check(clone,self.h.cpu_runtime)
                 self.assertEqual(bad["status"], "failed")
                 self.assertIn("chroma", bad["reason"])
-                main.write_text(src)
-                self.assertEqual(works.standalone_check(clone)["status"], "runnable")
+                main.write_bytes(src.encode("utf8"))
+                self.assertEqual(works.standalone_check(clone,self.h.cpu_runtime)["status"], "runnable")
                 main.write_text(
                     src.replace(
                         "points = chroma.apply(points, strength)",
                         "points = list(points)",
                     )
                 )
-                self.assertEqual(works.standalone_check(clone)["status"], "failed")
+                self.assertEqual(works.standalone_check(clone,self.h.cpu_runtime)["status"], "failed")
 
     def test_T09_missing_dependency(self):
         self.project()
@@ -1149,12 +1153,13 @@ class Lab(
         self.until(lambda s: s["task"][0]["status"] == "running")
         processes = self.h.processes
         independent = subprocess.Popen(
-            ["/usr/bin/python3", "-B", "-c", "import time;time.sleep(2)"],
-            start_new_session=True,
+            [os.sys.executable, "-B", "-c", "import time;time.sleep(3)"],
+            start_new_session=os.name!="nt",
         )
         try:
             self.h = engine.Hub(self.s, RESOURCES, True)
-            self.h.worker_file = WORKER
+            if os.name!="nt":
+                self.h.worker_file = WORKER
             self.h.tick()
             processes[t["id"]].wait(6)
             self.assertEqual(self.finish()["task"][0]["metrics"], {"count": 1})
@@ -1333,6 +1338,11 @@ class Lab(
                     shutil.copy(RESOURCES / "fixtures/modules" / (name + ".py"), dest)
 
                 def run(omit):
+                    if os.name=="nt":
+                        from server.win_host import classic_verify
+                        done=classic_verify(dest,self.h.cpu_runtime,["main.py","--skip",omit])
+                        self.assertEqual(done.returncode,0,done.stderr)
+                        return json.loads(done.stdout)
                     return json.loads(
                         subprocess.check_output(
                             worker.sandbox(dest, ["main.py", "--skip", omit], 5)

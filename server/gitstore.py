@@ -1,6 +1,7 @@
 """系统标识生成路径。所有 Git 引用写入在研究服务锁内串行完成。"""
 
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -11,6 +12,14 @@ from .rules import Problem, require
 from .safety import contained, preview, read_regular, reason, relative_file
 
 GENERATED_FOLDERS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".venv", "node_modules"}
+GIT = (shutil.which("git.exe") or "git.exe") if os.name=="nt" else "/usr/bin/git"
+
+
+def git_environment():
+    if os.name!="nt":
+        return {}
+    return {**{k:os.environ[k] for k in ("SystemRoot","WINDIR","TEMP","TMP","COMSPEC") if k in os.environ},
+            "GIT_CONFIG_GLOBAL":"NUL","PATH":os.pathsep.join([str(Path(GIT).parent),os.environ["SystemRoot"]+"\\System32"])}
 
 
 def ident(value):
@@ -28,7 +37,7 @@ def sha(value):
 def git(cwd, *args, raw=False, allow=()):
     p = subprocess.run(
         [
-            "/usr/bin/git",
+            GIT,
             "-c",
             "core.hooksPath=/dev/null",
             "-c",
@@ -58,6 +67,7 @@ def git(cwd, *args, raw=False, allow=()):
             "GIT_TERMINAL_PROMPT": "0",
             "PATH": "/usr/bin:/bin",
             "LANG": "C.UTF-8",
+            **git_environment(),
         },
     )
     if p.returncode and p.returncode not in allow:
@@ -89,10 +99,11 @@ def scan_source(folder, allowed_root, limit):
                 "GIT_CONFIG_GLOBAL": "/dev/null",
                 "GIT_OPTIONAL_LOCKS": "0",
                 "PATH": "/usr/bin",
+                **git_environment(),
             }
             result = subprocess.run(
                 [
-                    "/usr/bin/git",
+                    GIT,
                     "-c",
                     "core.fsmonitor=false",
                     "-c",
@@ -222,6 +233,10 @@ class Repo:
         if not manifest:
             return
         now = preview(self.original)
+        if os.name=="nt":
+            modes={v["path"]:v["executable"] for v in manifest["files"]}
+            for item in now["files"]:
+                item["executable"]=modes.get(item["path"],False)
         require(
             not now["excluded"] and now["files"] == manifest["files"],
             "只读原版完整性异常",
@@ -242,7 +257,8 @@ class Repo:
         require(path.is_dir(), "找不到工作区", "INTEGRITY_ERROR")
         ptr = read_regular(path / ".git", 4096).decode().strip()
         expected_ptr = "gitdir: " + str(self.repo / "worktrees" / ref)
-        require(ptr == expected_ptr, "工作区指针与登记值不一致", "INTEGRITY_ERROR")
+        require(ptr == expected_ptr or (os.name=="nt" and ptr=="gitdir: "+(self.repo/"worktrees"/ref).as_posix()),
+                "工作区指针与登记值不一致", "INTEGRITY_ERROR")
         head = git(path, "rev-parse", "HEAD")
         require(
             git(path, "symbolic-ref", "--short", "HEAD") == "w_" + ref,
@@ -334,7 +350,7 @@ class Repo:
                 blob = read_regular(contained(base, item["path"]))
                 oid = hashlib.sha1(b"blob " + str(len(blob)).encode() + b"\0" + blob).hexdigest()
                 mode = "100755" if item["executable"] else "100644"
-                if tracked[item["path"]] != (mode, oid):
+                if tracked[item["path"]][1]!=oid or (os.name!="nt" and tracked[item["path"]][0]!=mode):
                     uncommitted = True
                     break
         require(

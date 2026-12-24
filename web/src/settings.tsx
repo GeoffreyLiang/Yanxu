@@ -166,12 +166,13 @@ function Settings() {
               </datalist>
             </div>
           </Panel>
+          {s.autonomous && <Note>CPU 使用{ s.platform==='windows'?' Windows ':' Ubuntu ' }全部可用核心。按主机负载调度，达到 80% 后新任务排队，不设项目或 Idea 槽位。</Note>}
           <Panel title="资源与授权边界" sub="子孙总量不含主 Agent。下级设置不能放宽上一级的约束。">
             <div className="padded detailStack">
               <div className="form3">
                 {[
                   ['descendants', '子孙并发总上限', 0, 200],
-                  ['cpu', 'CPU 并行任务', 1, 8],
+                  ...(!s.autonomous ? [['cpu', 'CPU 并行任务', 1, 8]] : []),
                   ['grace', '交互宽限（秒）', 10, 3600],
                 ].map(([k, title, min, max]) => (
                   <Num

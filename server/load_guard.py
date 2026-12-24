@@ -26,11 +26,15 @@ def linux():
 
 
 def measurements():
+    if os.name=="nt":
+        from ops.load_probe import sample as windows_sample
+        return {"Windows":windows_sample(None)}
     rows = {"Linux": linux()}
     if "microsoft" in Path("/proc/sys/kernel/osrelease").read_text().lower():
         rows["WSL"] = rows.pop("Linux")
         from .disk_policy import windows_counters
-        rows["Windows"]=windows_counters()
+
+        rows["Windows"] = windows_counters()
     group = Path("/sys/fs/cgroup")
     for path in Path("/proc/self/cgroup").read_text().splitlines():
         if path.startswith("0::"):
@@ -80,22 +84,19 @@ def sample(hub):
                     ram_mib=r["memory"] / MIB,
                 )
             )
-        hub.store.host_reading = (time.monotonic(),current.get("Windows",{}))
+        hub.store.host_reading = (time.monotonic(), current.get("Windows", {}))
         return dict(at=time.time(), scopes=scopes)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         return None
 
 
-def limit(load, reservations=0):
+def limit(load, *, running=False):
     if not load or not load["scopes"] or time.time() - load["at"] > 10:
-        return "等待主机负载采样"
+        return "" if running else "等待主机负载采样"
     for r in load["scopes"]:
-        for k, extra in (("cpu", 100 / r["cpus"]), ("memory", 51200 / r["ram_mib"])):
-            if r[k] >= 80 or r[k] + reservations * extra > 80:
-                return (
-                    r["scope"]
-                    + " "
-                    + ("CPU" if k == "cpu" else "内存")
-                    + " 达到或预计超过 80%"
-                )
+        # CPU is an admission threshold only. A busy processor cannot suspend healthy jobs.
+        if r["memory"] >= 80:
+            return r["scope"] + " 内存达到 80%"
+        if not running and r["cpu"] >= 80:
+            return r["scope"] + " CPU 达到 80%，等待回落"
     return ""

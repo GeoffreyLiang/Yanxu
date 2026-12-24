@@ -37,8 +37,11 @@ GUIDE = """# 研序科研项目
   审批和在跑任务。先报告当前进展，再按研究者的指令推进。
 - 草稿可以讨论和整理想法，激活前不运行实验。以 yanxu_summary.autonomous 为准。自主模式下方向内实验、阶段、重选和修复免审，
   round.propose 提交即排队，重复请求复用原任务。修复使用 retry_of，独立重复更换随机种子。
+  CPU 可使用 Ubuntu 的全部逻辑核，按主机实测负载启动，不设每个 Idea 的并行数。
+  yanxu_summary.cpu_execution 显示科研环境，配置好的科研环境可提供 NumPy、SciPy、Open3D。单文件输出最高 10 GiB。
   每个 Idea 验证共 8 GPU 小时，仅受管执行器可派发。查看 yanxu_summary.gpu_execution.available。为 true 时使用 round.propose 提交
-  device=gpu、purpose=training 或 inference、memory_mib、hours、timeout。受管 GPU 会自动排队，
+  device=gpu、purpose=training/finetune/inference/evaluation、memory_mib、hours、timeout。按实际用途和峰值显存申报。
+  不超过 8192 MiB 的推理和评估最多同时跑 3 项，同一 Idea 同卡重叠只扣一次，其他用途和续训独占。等待调度时
   严禁绕过执行器。用 CUDA 代码，检查点写 YANXU_CHECKPOINT，续训时从 YANXU_RESUME 只读恢复。
   用 YANXU_SAVE_AT 提前保存。在额外续训被明确批准前不要重启已耗尽的训练。
   优先复用冻结结果和 CPU 基线，正式测试集不得训练调参，不改变硬要求，不外传或删除成果。
@@ -72,7 +75,7 @@ def install_read_guides(t3):
     for guide in workspace.glob("project_*/AGENTS.md"):
         if guide.parent.is_symlink() or guide.is_symlink() or not guide.is_file():
             continue
-        if guide.stat().st_size < 4096 and hashlib.sha256(guide.read_bytes()).hexdigest() in (LEGACY_GUIDE_HASH,"d8109d603f82fa535293aff38bf9becc1a77071afe57ef5f258709f5c5d93475","4de01580270750e76519506a33f7b139589b7d835544fc6866b5d677952c045a"):
+        if guide.stat().st_size < 4096 and hashlib.sha256(guide.read_bytes()).hexdigest() in (LEGACY_GUIDE_HASH,"ac9a7ed04e4a946bab8ab60c2a7c7b849e039f1deb462faaf0f8a007fbce571a","d8109d603f82fa535293aff38bf9becc1a77071afe57ef5f258709f5c5d93475","4de01580270750e76519506a33f7b139589b7d835544fc6866b5d677952c045a","822f2156235d66af355804a1b6c6c5413aa3286a5c6e4902b800bd849ed7d2b2"):
             private_write(guide, GUIDE.encode())
 
 PIN_FILE = "approved-desktop.json"
@@ -86,8 +89,11 @@ def desktop_actor(t3, record):
     """核对本机桌面配对。其他 Electron、CLI、手机或同标签的新会话均不继承。"""
     try:
         path = t3.home.parent / PIN_FILE
-        if path.is_symlink() or path.stat().st_mode & 0o077 or path.stat().st_uid != os.getuid():
+        if path.is_symlink() or (os.name!="nt" and (path.stat().st_mode & 0o077 or path.stat().st_uid != os.getuid())):
             return None
+        if os.name=="nt":
+            from .win_files import regular
+            os.close(regular(path))
         pin = json.loads(path.read_text())
         client = record["client"]
         sid = secure_hash(record["sessionId"])
@@ -192,7 +198,7 @@ class Workbench:
         return snap
 
     def project(self, token, p, known_id):
-        base = self.t3.home.parent / "workspace"
+        base = getattr(self.t3,"workspace",self.t3.home.parent / "workspace")
         root = base / ident(p["id"])
         require(
             not base.is_symlink()
@@ -205,10 +211,10 @@ class Workbench:
         require(not guide.is_symlink(), "会话说明不可使用符号链接")
         if not guide.exists():
             with guide.open("x", encoding="utf8") as f:
-                f.write(GUIDE)
+                f.write(getattr(self.t3,"guide",GUIDE))
 
         def find():
-            return [r for r in self.shell(token)["projects"] if r["workspaceRoot"] == str(root)]
+            return [r for r in self.shell(token)["projects"] if Path(r["workspaceRoot"])==root]
 
         matches = find()
         if not matches and not known_id:
@@ -231,6 +237,8 @@ class Workbench:
         return matches[0]["id"]
 
     def model(self):
+        if getattr(self.t3,"model",None):
+            return self.t3.model
         cfg = self.t3.home.parent / ".codex/config.toml"
         name = tomllib.loads(cfg.read_text()).get("model") if cfg.is_file() else None
         require(
@@ -254,19 +262,22 @@ class Workbench:
                 title=job["title"],
                 model=self.model(),
             )
-            tool = Path(__file__).resolve().parents[1] / "t3/idle-thread.cjs"
-            run = subprocess.run(
-                ["/usr/bin/node", str(tool)],
-                input=serial(req),
-                text=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=10,
-                env=self.t3.env,
-                cwd=self.t3.home.parent,
-            )
-            if run.returncode:
-                raise Offline("T3 空会话创建未确认，请检查 Node 和 ws，系统将按原编号复查")
+            if getattr(self.t3,"native",False):
+                self.t3.create_idle(req,job)
+            else:
+                tool = Path(__file__).resolve().parents[1] / "t3/idle-thread.cjs"
+                run = subprocess.run(
+                    ["/usr/bin/node", str(tool)],
+                    input=serial(req),
+                    text=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                    env=self.t3.env,
+                    cwd=self.t3.home.parent,
+                )
+                if run.returncode:
+                    raise Offline("T3 空会话创建未确认，请检查 Node 和 ws，系统将按原编号复查")
         r = self.t3.cli("thread", "show", tid)["thread"]
         require(
             r["threadId"] == tid
@@ -375,7 +386,8 @@ class DesktopSync:
                 ):
                     missing.add(b["thread"])
         self.missing = missing
-        self.paired = any(desktop_actor(self.t3, r) for r in self.t3.cli("auth", "session", "list"))
+        verify=getattr(self.t3,"is_desktop",lambda r:desktop_actor(self.t3, r))
+        self.paired = any(verify(r) for r in self.t3.cli("auth", "session", "list"))
 
     def sync(self, stop=None):
         try:

@@ -38,7 +38,8 @@ def disk_used(root):
     for base, dirs, files in os.walk(root, followlinks=False):
         for name in files:
             try:
-                total += (Path(base) / name).lstat().st_blocks * 512
+                st=(Path(base)/name).lstat()
+                total += st.st_size if os.name=="nt" else st.st_blocks * 512
             except FileNotFoundError:
                 pass
     return total
@@ -63,13 +64,14 @@ class Store:
         self.writer = threading.RLock()
         self.root.mkdir(exist_ok=True, mode=0o700, parents=True)
         require(
-            self.root.stat().st_uid == os.getuid() and not self.root.stat().st_mode & 0o022,
+            (os.name=="nt" and not self.root.is_junction()) or
+            (os.name!="nt" and self.root.stat().st_uid == os.getuid() and not self.root.stat().st_mode & 0o022),
             "数据根需归当前用户所有，不能允许其他用户写入",
             "SCOPE_DENIED",
         )
         for d in ["state", "projects", "traces", "reports", "backups", "imports"]:
             p = self.root / d
-            require(not p.is_symlink(), "数据根下有外部链接", "SCOPE_DENIED")
+            require(not p.is_symlink() and not (os.name=="nt" and p.is_junction()), "数据根下有外部链接", "SCOPE_DENIED")
             p.mkdir(exist_ok=True, mode=0o700)
         self.file = self.root / "state/hub.db"
         require(not self.file.is_symlink(), "数据库不得是链接", "SCOPE_DENIED")
@@ -146,6 +148,10 @@ class Store:
         return available(self.root,self.limit,used,self.reserve,host)
 
     def space(self, needed=0):
+        if os.name=="nt" and self.limit is None and needed:
+            stats=self.disk_status()
+            require(stats["remaining"]>=needed+SPACE_RESERVE,"空间不足，已停止新建大文件","DISK_BUDGET")
+            return stats
         extra=disk_used(self.companion) if self.companion and self.companion.exists() else 0
         used=disk_used(self.root)+extra
         stats=self.disk_status(used)

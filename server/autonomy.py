@@ -199,6 +199,7 @@ def signature(plan):
                 "retry_of",
                 "boundary",
                 "purpose",
+                "cpu_runtime",
                 "gpu_profile","memory_mib","gpu_seconds","checkpoint_mib","evidence_policy",
             )
         }
@@ -265,8 +266,7 @@ def validate_plan(c, a, plan):
         plan["seconds_budget"] = max(
             plan["seconds_budget"], plan["timeout"] * len(plan["candidates"])
         )
-        plan["cpu_slots"] = 1
-        plan["ram_mib"] = 512
+        plan["cpu_policy"] = "host_load"
 
 
 def auto_scope(c, r):

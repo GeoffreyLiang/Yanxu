@@ -36,7 +36,54 @@ def as_seconds(hours, *, allow_zero=False, maximum=1_000_000):
     return seconds
 
 
-def _ledger(c, idea, simulated=False):
+def _union_seconds(intervals):
+    """Round each continuous period of device use once, after merging overlaps."""
+    seconds = 0
+    start = end = None
+    for left, right in sorted(intervals):
+        if end is None or left > end:
+            if end is not None:
+                seconds += math.ceil(end - start)
+            start = left
+            end = right
+        else:
+            end = max(end, right)
+    return seconds + (math.ceil(end - start) if end is not None else 0)
+
+
+def gpu_usage(jobs, *, admission_at=None):
+    """Return consumed and outstanding GPU seconds. Admission uses a common hard deadline."""
+    spent = reserved = 0
+    shared = {}
+    for j in jobs:
+        if j.get("extension"):
+            continue
+        start = j.get("clock_start")
+        if not j.get("cohort") or start is None or j["simulated"]:
+            # Historical, simulated, exclusive and not-yet-launched jobs.
+            spent += j["charged"]
+            reserved += j["reserved"]
+            continue
+        key = j["idea"], j["uuid"], j["cohort"]
+        actual, projected = shared.setdefault(key, ([], []))
+        end = start + j["elapsed"]
+        if admission_at is not None and j["status"] == "running":
+            # An overlapping task may reuse this reservation, but cannot extend
+            # the common budget past admission_at + the remaining actual time.
+            end = max(end, admission_at)
+        if end > start:
+            actual.append((start, end))
+        if j["status"] != "closed" and admission_at is None:
+            end = max(end, start + j.get("duration", j["seconds"]))
+        projected.append((start, end))
+    for actual, projected in shared.values():
+        used = _union_seconds(actual)
+        spent += used
+        reserved += _union_seconds(projected) - used
+    return spent, reserved
+
+
+def _ledger(c, idea, simulated=False, *, admission_at=None):
     c.get(idea, "idea")
     records = c.items("probe", idea=idea, simulated=simulated)
     extra = sum(x["seconds"] for x in c.items("credit", idea=idea, simulated=simulated))
@@ -50,8 +97,9 @@ def _ledger(c, idea, simulated=False):
     spent = sum(x["charged"] for x in records if x["status"] == "closed")
     if getattr(c.store,"autonomous",False):
         jobs=c.items("gpu_job",idea=idea,simulated=simulated)
-        spent+=sum(x["charged"] for x in jobs if not x.get("extension"))
-        reserved+=sum(x["reserved"] for x in jobs if not x.get("extension"))
+        gpu_spent, gpu_reserved = gpu_usage(jobs, admission_at=admission_at)
+        spent += gpu_spent
+        reserved += gpu_reserved
         base,extra=8*HOUR,0
     return {
         "base": base,
@@ -64,8 +112,8 @@ def _ledger(c, idea, simulated=False):
     }
 
 
-def account(c, idea, simulated=False):
-    ledger = _ledger(c, idea, simulated)
+def account(c, idea, simulated=False, *, admission_at=None):
+    ledger = _ledger(c, idea, simulated, admission_at=admission_at)
     revision = ledger.pop("revision")
     extensions=[x for x in c.items("gpu_job",idea=idea,simulated=simulated) if x.get("extension")]
     return {

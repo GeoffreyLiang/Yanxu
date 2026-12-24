@@ -27,10 +27,18 @@ if mode=='train':
     assert w.item()>1.8
     torch.save(w.detach(),os.environ['YANXU_CHECKPOINT'])
     value=w.item()
-elif mode=='infer':
+elif mode in ('infer','eval','hold'):
     with torch.inference_mode():
+        # Hold a live CUDA context, with repeated work throughout the overlap.
+        begin=time.time()
+        until=begin+{'infer':5.,'eval':7.,'hold':25.}[mode]
+        while time.time()<until:
+            assert (x*2).sum().item()==63.
+            time.sleep(.025)
         value=(x*2).sum().item()
         assert value==63.
+        print(json.dumps({'metrics':{'cuda':1,'value':value,'from':begin,'to':time.time()}}))
+        sys.exit(0)
 elif mode=='over':
     if os.getenv("YANXU_RESUME"):
         w=torch.load(os.environ["YANXU_RESUME"],weights_only=True)
@@ -133,13 +141,17 @@ def main():
                 reason="synthetic",
             )
 
-        a, b = setup("A"), setup("B")
+        a, b, third = setup("A"), setup("B"), setup("C")
 
         def propose(v, mode, n, seconds=30):
             args = dict(
                 demo.fixture_round(v, strengths=[1.0]),
                 device="gpu",
-                purpose="inference" if mode == "infer" else "training",
+                purpose={
+                    "infer": "inference",
+                    "eval": "evaluation",
+                    "hold": "evaluation",
+                }.get(mode, "training"),
                 hours=seconds / 3600,
                 timeout=seconds,
                 seconds_budget=seconds,
@@ -158,7 +170,7 @@ def main():
             assert cmd("round.propose", **args)["id"] == r["id"]
 
         propose(a, "train", 1)
-        propose(a, "infer", 2)
+        propose(a, "eval", 2)
         h.load = dict(
             at=time.time(),
             scopes=[dict(scope="test", cpu=1, memory=1, cpus=16, ram_mib=8192)],
@@ -167,8 +179,10 @@ def main():
         propose(b, "infer", 3)
         seen = set()
 
+        max_contexts = 0
+
         def wait(n, restart=False):
-            nonlocal h
+            nonlocal h, max_contexts
             deadline = time.monotonic() + 65
             while time.monotonic() < deadline:
                 h.load["at"] = time.time()
@@ -177,17 +191,33 @@ def main():
                     c = h.sysctx(db, pid)
                     rows = c.items("task")
                     jobs = c.items("gpu_job")
-                    assert len([j for j in jobs if j["status"] != "closed"]) <= 1
+                    active = [j for j in jobs if j["status"] != "closed"]
+                    if len(active) > 1:
+                        assert all(
+                            j["mode"] == "shared"
+                            and j["kind_name"] in ("inference", "evaluation")
+                            for j in active
+                        )
+                        assert len(active) <= h.gpu_sharing["max_jobs"]
+                        assert len({j["cohort"] for j in active}) == 1
+                        max_contexts = max(
+                            max_contexts, len(list(gpu_live.driver_handles()))
+                        )
                     for r in rows:
                         key = r["name"], r["status"], r["reason"]
                         if key not in seen:
                             print(key, flush=True)
                             seen.add(key)
                         if r["status"] == "failed" and not (
-                            r["name"].startswith("over") and r["failure"] == "timeout"
+                            r["name"].startswith(("over", "hold"))
+                            and r["failure"] == "timeout"
                         ):
                             raise RuntimeError(checked(r))
-                    if restart and jobs and jobs[-1]["status"] == "running":
+                    if (
+                        restart
+                        and len(active) == 2
+                        and all(j["status"] == "running" for j in active)
+                    ):
                         new = service()
                         new.load = h.load
                         new.processes = h.processes
@@ -202,10 +232,15 @@ def main():
         rows, jobs = wait(3, True)
         assert [j["idea"] for j in jobs] == [a["idea"], b["idea"], a["idea"]]
         assert all(t["metrics"]["cuda"] == 1 for t in rows)
-        assert (
-            jobs[1]["start"] >= jobs[0]["released"]
-            and jobs[2]["start"] >= jobs[1]["released"]
+        assert jobs[0]["mode"] == "exclusive"
+        assert min(j["start"] for j in jobs[1:]) >= jobs[0]["released"]
+        overlap = min(t["metrics"]["to"] for t in rows[1:]) - max(
+            t["metrics"]["from"] for t in rows[1:]
         )
+        assert (
+            overlap > 0 and jobs[1]["released"] < jobs[2]["start"] + jobs[2]["elapsed"]
+        )
+        print("Physical shared CUDA overlap (s)", overlap, flush=True)
         # Seed a nearly exhausted account in this temporary test DB only.
         with st.tx(True) as db:
             c = h.sysctx(db, pid)
@@ -262,12 +297,69 @@ def main():
             raise RuntimeError("cancel test never acquired GPU")
         rows, jobs = wait(7)
         assert rows[-1]["status"] == "cancelled" and jobs[-1]["charged"] < 60
+        propose(a, "hold", 8)
+        propose(third, "eval", 9)
+        for _ in range(80):
+            h.load["at"] = time.time()
+            h.tick()
+            running = h.snapshot(user, pid)["task"][-2:]
+            if (
+                all(t["status"] == "running" for t in running)
+                and len(list(gpu_live.driver_handles())) >= 2
+            ):
+                cmd(
+                    "run.stop",
+                    scope="task",
+                    id=running[0]["id"],
+                    revision=running[0]["revision"],
+                )
+                propose(a, "train", 10)
+                propose(third, "infer", 11)
+                break
+            time.sleep(0.12)
+        else:
+            raise RuntimeError("two active CUDA contexts not observed")
+        rows, jobs = wait(11)
+        assert rows[7]["status"] == "cancelled" and rows[8]["status"] == "succeeded"
+        cancelled, survivor = [
+            next(j for j in jobs if j["task"] == t["id"]) for t in rows[7:9]
+        ]
+        assert cancelled["released"] < survivor["start"] + survivor["elapsed"]
+        assert (
+            jobs[9]["mode"] == "exclusive" and jobs[9]["start"] >= survivor["released"]
+        )
+        assert jobs[10]["start"] >= jobs[9]["released"]
+        # Three simultaneous tasks in a single Idea share the same final 14 seconds.
+        with st.tx(True) as db:
+            c = h.sysctx(db, pid)
+            before = round(gpu_live.account(c, a["idea"])["remaining"] * 3600)
+            c.create(
+                "probe",
+                dict(
+                    idea=a["idea"],
+                    simulated=False,
+                    status="closed",
+                    charged=before - 14,
+                    synthetic=True,
+                ),
+            )
+        for n in range(12, 16):
+            propose(a, "hold", n)
+        rows, jobs = wait(14)
+        triple = jobs[11:]
+        billed = round(h.snapshot(user, pid)["idea"][0]["meter"]["used"] * 3600) - (
+            28800 - 14
+        )
+        assert max_contexts == 3 and len(triple) == 3
+        assert all(j["outcome"] == "timeout" for j in triple)
+        assert billed == 14 and sum(j["charged"] for j in triple) > 2 * billed
+        assert rows[-1]["status"] == "queued"
         propose(b, "infer", 6)
         h.tick()
         s = h.snapshot(user, pid)
         assert s["idea"][1]["meter"]["remaining"] == 0
         assert (
-            len(s["gpu_job"]) == 7
+            len(s["gpu_job"]) == 14
             and len(s["decision"]) == 1
             and s["task"][-1]["status"] == "queued"
         )
@@ -285,12 +377,22 @@ def main():
             decision_type="synthetic_continuation",
             reopened_hub=True,
             manual_cancel=True,
+            shared_cancel=True,
+            simultaneous_cuda_processes=max_contexts,
+            same_idea_raw_seconds=sum(j["charged"] for j in triple),
+            same_idea_billed_seconds=billed,
+            overlap_seconds=overlap,
             queue=[
                 dict(
-                    idea="A" if j["idea"] == a["idea"] else "B",
+                    idea={a["idea"]: "A", b["idea"]: "B", third["idea"]: "C"}[
+                        j["idea"]
+                    ],
                     **{
                         k: j[k]
                         for k in (
+                            "mode",
+                            "kind_name",
+                            "memory_mib",
                             "charged",
                             "elapsed",
                             "seconds",
@@ -304,8 +406,7 @@ def main():
             ],
             results=[checked(t) for t in rows],
         )
-        (BASE/"outputs").mkdir(exist_ok=True)
-        (BASE / "outputs/gpu-live.json").write_text(
+        (BASE / "outputs/gpu-sharing-live.json").write_text(
             json.dumps(proof, ensure_ascii=False, indent=2)
         )
         print(

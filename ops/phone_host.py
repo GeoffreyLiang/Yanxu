@@ -18,7 +18,13 @@ PROVIDER = "acpRegistry_yanxu_center"
 WORKFLOW = "yanxu-mobile"
 NAME = "研序 · 科研中心"
 TITLE = "科研待审与进度"
-EXE = Path(json.loads((SOURCE / "local.json").read_text(encoding="utf-8-sig"))["t3_exe"])
+def executable():
+    config=SOURCE/"local.json"
+    if config.is_file():
+        return Path(json.loads(config.read_text(encoding="utf-8-sig")).get("t3_exe") or "T3 Code (Beta).exe")
+    return Path("T3 Code (Beta).exe")
+
+EXE = executable()
 CLI = EXE.parent / "resources" / "server.asar" / "apps/server/dist/bin.mjs"
 
 

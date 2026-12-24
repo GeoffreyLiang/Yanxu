@@ -136,11 +136,11 @@ class Rounds:
         outputs = a.get("evaluation_files", [])
         require(
             isinstance(outputs, list)
-            and len(outputs) <= 32
+            and (auto or len(outputs) <= 32)
             and (not outputs or device == "cpu")
             and all(evaluation_file(f) and "/" not in f for f in outputs)
             and len({f.casefold() for f in outputs}) == len(outputs),
-            "隔离 CPU 重建仅支持 1 至 32 个不重名的点云、网格或图像文件名，不接收目录",
+            "请提供不重名的点云、网格或图像文件名，不接收目录",
         )
         inputs = {}
         for k in ("method", "protocol", "split", "environment", "weights", "stop_rule"):
@@ -236,10 +236,10 @@ class Rounds:
         results = a.get("output_files", [])
         if results:
             require((device == "cpu" or (auto and self.gpu_profile)) and not outputs and isinstance(results,list)
-                    and len(results)<=32 and all(isinstance(n,str) and relative_file(n)==n
+                    and ((auto and device=="cpu") or len(results)<=32) and all(isinstance(n,str) and relative_file(n)==n
                     and "/" not in n and not n.startswith(".") for n in results)
                     and len(set(results)) == len(results),
-                    "请填写最多 32 个不重名的输出文件名，不能与重建评价文件混用")
+                    "请填写不重名的输出文件名，不能与重建评价文件混用")
             plan["output_files"]=results
         candidates = a.get("candidates", configs(plan))
         require(
@@ -278,6 +278,8 @@ class Rounds:
                         checkpoint_mib=checkpoint,evidence_policy=policy,gpu=self.gpu_profile["name"])
             plan["seconds_budget"]=max(seconds,timeout*len(candidates))
         if auto:
+            if device=="cpu":
+                plan["cpu_runtime"]=self.cpu_runtime.name if self.cpu_runtime else "system"
             return autonomy.schedule(self,c,plan,a,len(done)+1,parent)
         rec = c.create(
             "round",
@@ -584,6 +586,7 @@ class Rounds:
             require(
                 t["idea"] in batch["ideas"] and t["round"] in batch["rounds"], "超出授权批次范围"
             )
-        c.store.space((p.get("manifest") or {}).get("size", 0) + 3145728 + (len(outputs or r.get("output_files",[])) << 20))
+        staging=sum(ref["bytes"] for ref in r.get("input_refs",{}).values()) if getattr(c.store,"native_daily",False) else 0
+        c.store.space(staging+(p.get("manifest") or {}).get("size", 0) + 3145728 + (len(outputs or r.get("output_files",[])) << 20))
         c.repo.verify_original(p.get("manifest"))
         return r

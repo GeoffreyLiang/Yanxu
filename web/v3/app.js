@@ -808,6 +808,12 @@ function DesktopConversations() {
     const items = s.idea.filter((i) => i.status !== 'archived');
     return (React.createElement(Panel, { kind: "yxConversations", title: "\u79D1\u7814\u5BF9\u8BDD", sub: "\u5728 T3 \u684C\u9762\u7AEF\u6253\u5F00\uFF0C\u521B\u5EFA\u4F1A\u8BDD\u4E0D\u4F1A\u53D1\u9001\u6D88\u606F\u6216\u542F\u52A8\u5B9E\u9A8C\u3002", action: React.createElement(DesktopLink, { label: "\u4E0E\u79D1\u7814\u603B\u7BA1\u5BF9\u8BDD" }) },
         desktop.error && React.createElement(Note, { tone: "warn" }, desktop.error),
+        desktop.workspace && React.createElement("div", { className: "padded" },
+            React.createElement("div", { className: "between" },
+                React.createElement("b", null, "Windows \u9879\u76EE\u5DE5\u4F5C\u533A"),
+                React.createElement(Copy, { text: desktop.workspace })),
+            React.createElement(Code, { data: desktop.workspace }),
+            React.createElement("small", null, "\u603B\u7BA1\u548C\u5404 Idea \u4F7F\u7528\u72EC\u7ACB\u5B50\u76EE\u5F55\u3002\u5DF2\u8FC1\u79FB\u4F1A\u8BDD\u7684\u6587\u5B57\u8BB0\u5F55\u5728\u5BF9\u5E94\u76EE\u5F55\u7684\u300C\u5386\u53F2\u5BF9\u8BDD.md\u300D\u3002")),
         !desktop.paired && React.createElement(Note, null, "\u5C1A\u672A\u6838\u5B9E\u684C\u9762\u5BA1\u6279\u8EAB\u4EFD\u3002\u53EF\u4F7F\u7528\u5DF2\u914D\u5BF9\u7684\u7F51\u9875\u6216\u624B\u673A\u5BA1\u6279\u3002"),
         items.length ? (React.createElement("div", { className: "yxThreads" }, items.map((i) => {
             const { href, reason } = desktopThread(s, i);
@@ -918,7 +924,7 @@ function Inbox() {
                     React.createElement("div", { className: "padded detailStack" },
                         React.createElement(StatusLine, { label: "\u5BA1\u6279\u6295\u9012", value: s.t3.online ? '已连接' : '未连接', good: s.t3.online }),
                         React.createElement("p", null,
-                            s.t3.desktop?.paired && '在桌面端选择「研序科研」环境。',
+                            s.t3.desktop?.paired && (s.t3.native ? '在日常 Windows T3 打开「研序 · 科研中心」。' : '在桌面端选择「研序科研」环境。'),
                             "\u6253\u5F00 T3 \u7684\u547D\u4EE4\u9762\u677F\uFF0C\u9009\u62E9 ",
                             React.createElement("b", null, "Open workflows"),
                             "\uFF0C\u5728 ",
@@ -948,7 +954,7 @@ function Decide({ d }) {
                     unavailable: '恢复后需重新导入',
                 }[item.import_info.status] || label(item.import_info.status) }),
             React.createElement(Pair, { k: "\u7EB3\u5165\u8303\u56F4", v: item.details.included + ' 个文件 · ' + item.details.bytes + ' 字节' }),
-            item.import_info.path && (React.createElement(Pair, { k: item.import_info.path.startsWith('ref:') ? '只读引用' : 'WSL 快照', v: React.createElement("code", null, item.import_info.path) })),
+            item.import_info.path && (React.createElement(Pair, { k: item.import_info.path.startsWith('ref:') ? '只读引用' : '本地快照', v: React.createElement("code", null, item.import_info.path) })),
             item.import_info.reason && React.createElement(Note, { tone: "warn" }, item.import_info.reason),
             item.import_info.files.length > 0 && (React.createElement(Data, { title: "\u5168\u90E8\u6587\u4EF6\u3001\u6821\u9A8C\u503C\u4E0E\u6392\u9664\u539F\u56E0", data: item.import_info.files, open: true })))),
         candidates.length > 0 && (React.createElement(React.Fragment, null,
@@ -994,7 +1000,7 @@ function Connect({ i = null, v = null }) {
             binding.interactive_wake && (React.createElement(Pair, { k: "\u5269\u4F59\u56DE\u5408", v: binding.interactive_wake.turns + ' · 截止 ' + date(binding.interactive_wake.until) })),
             React.createElement(Submit, { disabled: !(s.my_control > s.now), onClick: () => act('review.request', { kind: 'notify', params: { id: binding.id, revision: binding.revision, ...wake } }, '已提交唤起申请') }, s.my_control > s.now ? '申请自动唤起' : '请先在总览申请交互运行'))),
         React.createElement("p", null,
-            s.t3.desktop
+            s.t3.native ? '需要换绑时，在 Windows 日常 T3 中打开目标会话。' : s.t3.desktop
                 ? '需要换绑时，在 T3 的「研序科研」环境中打开目标会话。'
                 : '在专用 T3 网页新建或打开目标会话。',
             "\u590D\u5236\u4EE5\u4E0B\u6307\u4EE4\uFF0C\u6838\u5BF9\u7533\u8BF7 ID \u548C\u914D\u5BF9\u7801\u540E\u518D\u6279\u51C6\u3002"),
@@ -1097,10 +1103,10 @@ function StorageReadout({ disk }) {
         React.createElement(Pair, { k: "\u6BCF\u4E2A Idea \u521D\u59CB\u8BA1\u5212", v: "100 GB \u00B7 \u6309\u9700\u8FFD\u52A0" }),
         React.createElement(Pair, { k: "\u9879\u76EE\u548C\u6D4B\u8BD5\u5171\u7528", v: disk.limit == null ? "按实际空间分配" : gib(disk.limit) }),
         disk.windows_drive && React.createElement(Pair, { k: disk.windows_drive + ' 所在盘空闲', v: gib(disk.windows_free) }),
-        React.createElement(Pair, { k: "WSL \u6587\u4EF6\u7CFB\u7EDF\u7A7A\u95F2", v: gib(disk.wsl_free) }),
+        disk.wsl_free != null && React.createElement(Pair, { k: "WSL \u6587\u4EF6\u7CFB\u7EDF\u7A7A\u95F2", v: gib(disk.wsl_free) }),
         React.createElement(Pair, { k: "\u4FDD\u7559\u7A7A\u95F4", v: gib(disk.reserve) }),
         React.createElement(Pair, { k: "\u5F53\u524D\u53EF\u65B0\u589E", v: gib(disk.remaining) }),
-        React.createElement("small", null, "WSL \u4F4D\u4E8E Windows \u78C1\u76D8\u5185\uFF0C\u4E24\u5904\u7A7A\u95F2\u7A7A\u95F4\u4E0D\u80FD\u76F8\u52A0\u3002"));
+        disk.wsl_free != null && React.createElement("small", null, "WSL \u4F4D\u4E8E Windows \u78C1\u76D8\u5185\uFF0C\u4E24\u5904\u7A7A\u95F2\u7A7A\u95F4\u4E0D\u80FD\u76F8\u52A0\u3002"));
 }
 function ResearchCompute() {
     const { p, s, open, go } = ui();
@@ -1175,7 +1181,7 @@ function ResearchCompute() {
                             React.createElement(Data, { title: "GPU \u6267\u884C\u4E0E\u7B49\u5F85\u8BB0\u5F55", data: s.gpu_job.filter(x => x.idea === i.id) })),
                         React.createElement(Note, null, sim
                             ? '演练使用手工测量样本，只用于核对计费和估算。'
-                            : s.validation_policy?.gpu_live ? '已开启单卡训练、推理和评估。排队不扣时。额度用尽后须核对续训证据。' : '当前环境未开通 GPU 执行。'))),
+                            : s.validation_policy?.gpu_live ? '排队不扣时。任务记录显示各自时长，同一 Idea 在同卡上的重叠时间仅扣一次。额度用尽后须核对续训证据。' : '当前环境未开通 GPU 执行。'))),
                 React.createElement(Panel, { title: "\u6D4B\u7B97\u8BB0\u5F55", sub: sim ? '独立演练账户' : '仅显示监护进程确认的记录' }, records.length ? (records.map((x) => (React.createElement("button", { className: "yxDecision", key: x.id, onClick: () => open(React.createElement(Detail, { title: "\u5B8C\u6574\u6D4B\u7B97\u8BB0\u5F55", data: x })) },
                     React.createElement("div", null,
                         React.createElement("b", null, lookup(vars, x.variant)),
@@ -1767,7 +1773,8 @@ function App() {
                             offline ? '正在重连' : '本机服务在线',
                             React.createElement(Icon, { name: "right", size: 14 })),
                         React.createElement("small", null,
-                            "WSL \u00B7 ",
+                            s.platform === 'windows' ? 'Windows' : 'WSL',
+                            " \u00B7 ",
                             s.health.cpu ? 'CPU 隔离可用' : '执行能力受限')),
                     React.createElement("button", { className: "asideBtn", onClick: () => open(React.createElement(ProjectPicker, null)) },
                         React.createElement(Icon, { name: "plus" }),
@@ -1951,7 +1958,7 @@ function SystemHealth() {
         React.createElement(Pair, { k: "\u672A\u77E5\u5360\u7528", v: s.resources.unknown + ' 路' }),
         React.createElement(Pair, { k: "CPU", v: h.cpu ? '隔离检查通过' : '不可用' }),
         React.createElement(Pair, { k: "GPU", v: h.gpu?.name || '未知' }),
-        React.createElement(Pair, { k: "\u81EA\u52A8\u8BAD\u7EC3", v: s.validation_policy?.gpu_live ? "已启用 · 单卡串行" : "关闭 · 未核实受管设备" }),
+        React.createElement(Pair, { k: "GPU \u8C03\u5EA6", v: s.validation_policy?.gpu_live ? (s.validation_policy.gpu_sharing ? "训练独占 · 轻量推理与评估可共享" : "单卡排队") : "关闭 · 未核实受管设备" }),
         React.createElement(Pair, { k: "\u4E2A\u4EBA\u77E5\u8BC6\u5E93", v: h.knowledge?.state || '未刷新' }),
         React.createElement(Pair, { k: "\u76D1\u6D4B\u4E8E", v: date(h.updated, true) }),
         React.createElement(Note, null, s.autonomous ? '关闭浏览器不停止自主任务。暂停项目会停止当前受管 GPU 作业，保留已写入的检查点。' : '交互任务在授权宽限结束时停止。退出整个服务请使用本地停止入口。')));
@@ -2001,7 +2008,7 @@ function InfoGPU() {
                 React.createElement(StatusLine, { value: s.resources.active + ' / 15', label: "\u53D7\u63A7 API \u5728\u9014", good: false }),
                 React.createElement("p", null, "\u5C40\u90E8\u8BA1\u6570\uFF0C\u5168\u5C40\u672A\u77E5")),
             React.createElement(StatusLine, { value: s.validation_policy?.gpu_live ? "已启用" : "关闭", label: "GPU \u81EA\u52A8\u8BAD\u7EC3", good: s.validation_policy?.gpu_live }),
-            React.createElement("p", null, s.validation_policy?.gpu_live ? "当前任务结束并释放后切换 Idea" : "未核实受管设备或运行环境"))));
+            React.createElement("p", null, s.validation_policy?.gpu_live ? (s.validation_policy.gpu_sharing ? "轻量推理和评估可共享，训练独占" : "单卡排队") : "未核实受管设备或运行环境"))));
 }
 function Home() {
     const { s, p, open, go, act, confirm, run, call } = ui(), running = s.task.filter(active), waiting = s.decision.filter(pending), batch = s.batch.find((b) => b.status === 'active');
@@ -2036,9 +2043,11 @@ function Home() {
             React.createElement("div", { className: "padded detailStack" },
                 (s.validation_policy.load?.scopes || []).map(x => React.createElement(Pair, { key: x.scope, k: x.scope, v: 'CPU ' + x.cpu + '%　内存 ' + x.memory + '%　·　各限 80%' })),
                 !s.validation_policy.load && React.createElement(Note, null, "\u6B63\u5728\u7B49\u5F85\u4E3B\u673A\u8D1F\u8F7D\u91C7\u6837\uFF0C\u6682\u505C\u65B0\u6D3E\u53D1"),
+                React.createElement(Pair, { k: "CPU \u5E76\u53D1", v: (s.platform === "windows" ? "Windows · " : "Ubuntu · ") + (s.validation_policy.cpu_runtime || "系统环境") + " · 全部可用核心，达到 80% 后新任务排队" }),
                 React.createElement(Pair, { k: "\u8D44\u6E90\u89C4\u5219", v: "CPU \u5355\u6B21\u6700\u957F 2 \u5C0F\u65F6 \u00B7 \u6BCF Idea \u5171 8 GPU \u5C0F\u65F6 \u00B7 API \u8D39\u7528\u4E0D\u9650\u989D" }),
-                React.createElement(Pair, { k: "\u663E\u5361\u6267\u884C", v: s.validation_policy.gpu_live ? s.validation_policy.gpu_name + " · 训练和推理自动排队" : s.validation_policy.gpu_missing.join("、") }),
-                s.gpu_job.filter(j => !j.simulated && j.status !== "closed").map(j => React.createElement(Pair, { key: j.id, k: lookup(s.idea, j.idea), v: j.status === "releasing" ? "正在核实显卡释放" : "占用 " + j.charged + " 秒 · " + (j.deadline ? "最晚 " + date(j.deadline) : "准备启动") })),
+                React.createElement(Pair, { k: "\u663E\u5361\u6267\u884C", v: s.validation_policy.gpu_live ? s.validation_policy.gpu_name + " · 训练、微调和续训独占" : s.validation_policy.gpu_missing.join("、") }),
+                s.validation_policy.gpu_sharing && React.createElement(Pair, { k: "\u63A8\u7406\u4E0E\u8BC4\u4F30", v: '每项 ≤ ' + s.validation_policy.gpu_sharing.max_mib / 1024 + ' GiB，最多 ' + s.validation_policy.gpu_sharing.max_jobs + ' 项并发 · 同一 Idea 重叠时间只扣一次' }),
+                s.gpu_job.filter(j => !j.simulated && j.status !== "closed").map(j => React.createElement(Pair, { key: j.id, k: lookup(s.idea, j.idea), v: (j.mode === "shared" ? "共享" : "独占") + (j.memory_mib ? " · 申报 " + j.memory_mib + " MiB" : "") + " · " + (j.status === "releasing" ? "正在核实显卡释放" : "运行 " + j.charged + " 秒 · " + (j.deadline ? "最晚 " + date(j.deadline) : "准备启动")) })),
                 !!s.notifications.length && React.createElement("h3", null, "\u901A\u77E5 \u00B7 \u65E0\u9700\u5BA1\u6279"),
                 [...s.notifications].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 6).map(n => React.createElement(Pair, { key: n.id, k: lookup(s.idea, n.idea) || '项目', v: n.message })),
                 React.createElement(Data, { title: "\u9636\u6BB5\u8BB0\u5F55\u3001\u9884\u7B97\u53D8\u66F4\u4E0E\u4EA4\u4ED8", data: [...s.validation, ...s.allocation, ...s.notifications] }))),
@@ -2550,7 +2559,7 @@ function OutputLocation({ item }) {
         python +
         " infer.py --output '{output}'";
     return (React.createElement(Dialog, { title: v.version + ' · 输出目录', sub: v.model + ' / ' + v.dataset + ' / ' + v.split, wide: true },
-        v.local.windows && (React.createElement(Switch, { value: os, set: setOS, items: [
+        v.local.windows && s.platform !== 'windows' && (React.createElement(Switch, { value: os, set: setOS, items: [
                 ['win', 'Windows'],
                 ['linux', 'WSL'],
             ] })),
@@ -2868,10 +2877,10 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }) {
                         data ? 'YANXU_DATASET' : 'YANXU_WEIGHTS',
                         " \u73AF\u5883\u53D8\u91CF")));
             })),
-        React.createElement(FieldInput, { title: "\u73AF\u5883\u4E0E\u4F9D\u8D56", ...b('environment'), hint: "\u9694\u79BB CPU \u4F7F\u7528 Python \u6807\u51C6\u5E93\uFF0C\u4EC5\u6302\u8F7D\u672C\u8F6E\u6307\u5B9A\u7684\u53EA\u8BFB\u6587\u4EF6\uFF0C\u4E0D\u5F00\u653E\u6574\u76D8\u3001\u7F51\u7EDC\u6216 GPU\u3002" }),
+        React.createElement(FieldInput, { title: "\u73AF\u5883\u4E0E\u4F9D\u8D56", ...b('environment'), hint: s.autonomous ? (s.platform === 'windows' ? 'Windows 原生科研环境 · 输入只读，每次实验独立运行。' : 'CPU 使用 Ubuntu 科研环境，保留原件只读、文件和 GPU 隔离。') : "仅挂载本轮指定的只读文件。" }),
         React.createElement(FieldInput, { title: "\u5165\u53E3\u4E0E\u56FA\u5B9A\u53C2\u6570 \u00B7 JSON \u6570\u7EC4", ...b('command'), hint: "\u9996\u9879\u4E3A\u63D0\u4EA4\u5185\u7684 Python \u811A\u672C\uFF1B\u811A\u672C\u5411\u6807\u51C6\u8F93\u51FA\u5199\u5165\u5305\u542B metrics \u7684 JSON \u5BF9\u8C61\u3002" }),
-        f.device === 'cpu' && !f.evaluation_files && (React.createElement(FieldInput, { title: "\u72EC\u7ACB\u5B9E\u9A8C\u8F93\u51FA\uFF08\u53EF\u9009\uFF0C\u6BCF\u884C\u4E00\u4E2A\u6587\u4EF6\u540D\uFF09", ...b('output_files'), area: 2, placeholder: "metrics.csv", hint: "\u5199\u5165 YANXU_OUTPUT_DIR \u4E2D\u5217\u51FA\u7684\u6587\u4EF6\uFF0C\u6BCF\u6B21\u8FD0\u884C\u72EC\u7ACB\u4FDD\u5B58\u3002\u6700\u591A 32 \u4E2A\uFF0C\u6BCF\u4E2A 1 MiB\u3002\u4E0E\u91CD\u5EFA\u8BC4\u4EF7\u6587\u4EF6\u4E8C\u9009\u4E00\u3002" })),
-        f.device === 'cpu' && s.reconstruction && !f.output_files && (React.createElement(FieldInput, { title: "\u91CD\u5EFA\u8BC4\u4EF7\u6587\u4EF6\uFF08\u53EF\u9009\uFF0C\u6BCF\u884C\u4E00\u4E2A\u6587\u4EF6\u540D\uFF09", ...b('evaluation_files'), area: 2, placeholder: 'scene.ply\ndepth.png', hint: "\u53EA\u586B\u5199\u672C\u8F6E\u751F\u6210\u7684\u70B9\u4E91\u3001\u7F51\u683C\u6216\u56FE\u7247\u3002\u5165\u53E3\u5199\u5165 YANXU_OUTPUT_DIR \u4E0B\u5217\u51FA\u7684\u6587\u4EF6\u3002\u6700\u591A 32 \u4E2A\uFF0C\u6BCF\u4E2A 1 MiB\u3002\u8F83\u5927\u8F93\u51FA\u8BF7\u5728\u300C\u91CD\u5EFA\u7ED3\u679C\u300D\u4E2D\u4F7F\u7528\u672C\u673A\u6A21\u578B\u3002" })),
+        f.device === 'cpu' && !f.evaluation_files && (React.createElement(FieldInput, { title: "\u72EC\u7ACB\u5B9E\u9A8C\u8F93\u51FA\uFF08\u53EF\u9009\uFF0C\u6BCF\u884C\u4E00\u4E2A\u6587\u4EF6\u540D\uFF09", ...b('output_files'), area: 2, placeholder: "metrics.csv", hint: "\u5199\u5165 YANXU_OUTPUT_DIR \u4E2D\u5217\u51FA\u7684\u6587\u4EF6\uFF0C\u6BCF\u6B21\u8FD0\u884C\u72EC\u7ACB\u4FDD\u5B58\u3002\u81EA\u4E3B CPU \u5355\u6587\u4EF6\u6700\u9AD8 10 GiB\uFF0C\u53D7\u5269\u4F59\u78C1\u76D8\u7A7A\u95F4\u9650\u5236\u3002\u4E0E\u91CD\u5EFA\u8BC4\u4EF7\u6587\u4EF6\u4E8C\u9009\u4E00\u3002" })),
+        f.device === 'cpu' && s.reconstruction && !f.output_files && (React.createElement(FieldInput, { title: "\u91CD\u5EFA\u8BC4\u4EF7\u6587\u4EF6\uFF08\u53EF\u9009\uFF0C\u6BCF\u884C\u4E00\u4E2A\u6587\u4EF6\u540D\uFF09", ...b('evaluation_files'), area: 2, placeholder: 'scene.ply\ndepth.png', hint: "\u53EA\u586B\u5199\u672C\u8F6E\u751F\u6210\u7684\u70B9\u4E91\u3001\u7F51\u683C\u6216\u56FE\u7247\u3002\u5165\u53E3\u5199\u5165 YANXU_OUTPUT_DIR \u4E0B\u5217\u51FA\u7684\u6587\u4EF6\u3002\u81EA\u4E3B CPU \u5355\u6587\u4EF6\u6700\u9AD8 10 GiB\u3002" })),
         React.createElement(FieldInput, { title: "\u5141\u8BB8\u7684\u53C2\u6570\u96C6\u5408 \u00B7 JSON \u5BF9\u8C61", ...b('space'), area: 2, hint: "\u53C2\u6570\u81EA\u52A8\u8FFD\u52A0\u4E3A --\u540D\u79F0 \u548C\u503C\u3002\u6CA1\u6709\u53EF\u53D8\u53C2\u6570\u65F6\u586B\u5199\u7A7A\u5BF9\u8C61\u3002" }),
         React.createElement("div", { className: "form3" },
             React.createElement(Num, { title: "\u7EC4\u5408\u4E0A\u9650", ...b('max_count'), min: 1, max: 100 }),
@@ -2888,6 +2897,9 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }) {
             React.createElement(Num, { title: "\u505C\u6B62\u9608\u503C", ...b('value'), min: -1e8, max: 1e8, step: "any" })),
         f.device === 'gpu' && (React.createElement(React.Fragment, null,
             s.validation_policy?.gpu_live ? React.createElement(Note, null, "\u5355\u5361\u53D7\u7BA1 GPU\u3002\u63D0\u4EA4\u540E\u81EA\u52A8\u6392\u961F\uFF0C\u811A\u672C\u987B\u4F7F\u7528 CUDA\u3002\u68C0\u67E5\u70B9\u8BF7\u4E3B\u52A8\u4FDD\u5B58\u5230 YANXU_CHECKPOINT\u3002") : React.createElement(Note, { tone: "warn" }, "\u672A\u6838\u5B9E\u8BBE\u5907\u548C\u8FD0\u884C\u73AF\u5883\uFF0C\u4EC5\u751F\u6210\u9884\u7B97\u8BB0\u5F55\u3002"),
+            s.validation_policy?.gpu_sharing && React.createElement(Note, null, ['inference', 'evaluation'].includes(f.purpose) && f.memory_mib > 0 && f.memory_mib <= s.validation_policy.gpu_sharing.max_mib
+                ? '可共享显卡，最多 ' + s.validation_policy.gpu_sharing.max_jobs + ' 项并发。显存不足或独占任务在前时排队。'
+                : '此任务独占显卡。只有申报显存不超过 ' + s.validation_policy.gpu_sharing.max_mib + ' MiB 的推理或评估可共享。'),
             React.createElement("div", { className: "form2" },
                 React.createElement(Pair, { k: "\u6307\u5B9A\u8BBE\u5907", v: s.validation_policy?.gpu_name || "未准入" }),
                 React.createElement(Num, { title: "\u68C0\u67E5\u70B9\u4E0A\u9650 MiB", ...b("checkpoint_mib"), min: 1, max: 4096 }),
@@ -3038,7 +3050,7 @@ function Runs() {
                 React.createElement(Panel, { title: "\u6388\u6743\u72B6\u6001" },
                     React.createElement("div", { className: "padded detailStack" },
                         s.autonomous ? React.createElement(Pair, { k: "\u6267\u884C\u6A21\u5F0F", v: "\u65B9\u5411\u5185\u81EA\u4E3B\u8C03\u5EA6" }) : React.createElement(Pair, { k: "\u4EA4\u4E92\u5BBD\u9650", v: s.policy.effective.grace + ' 秒' }),
-                        React.createElement(Pair, { k: "CPU \u5E76\u884C", v: s.policy.effective.cpu }),
+                        React.createElement(Pair, { k: "CPU \u5E76\u884C", v: s.autonomous ? "不设任务数上限 · CPU 达到 80% 排队" : s.policy.effective.cpu }),
                         React.createElement(Pair, { k: "\u6D3B\u8DC3 Agent", v: s.run.filter(active).length }),
                         React.createElement(Pair, { k: "\u53D7\u7BA1 GPU \u4F5C\u4E1A", v: s.task.filter((t) => t.device === 'gpu' && active(t)).length }),
                         React.createElement(B, { onClick: () => go('tune'), icon: "tune" }, "\u8C03\u6574\u8FD0\u884C\u53C2\u6570")))))));
@@ -3497,11 +3509,15 @@ function Settings() {
                                     label(inherited('roles', k)))));
                         }),
                         React.createElement("datalist", { id: "models" }, Object.keys(curr.available).map((m) => (React.createElement("option", { key: m, value: m })))))),
+                s.autonomous && React.createElement(Note, null,
+                    "CPU \u4F7F\u7528",
+                    s.platform === 'windows' ? ' Windows ' : ' Ubuntu ',
+                    "\u5168\u90E8\u53EF\u7528\u6838\u5FC3\u3002\u6309\u4E3B\u673A\u8D1F\u8F7D\u8C03\u5EA6\uFF0C\u8FBE\u5230 80% \u540E\u65B0\u4EFB\u52A1\u6392\u961F\uFF0C\u4E0D\u8BBE\u9879\u76EE\u6216 Idea \u69FD\u4F4D\u3002"),
                 React.createElement(Panel, { title: "\u8D44\u6E90\u4E0E\u6388\u6743\u8FB9\u754C", sub: "\u5B50\u5B59\u603B\u91CF\u4E0D\u542B\u4E3B Agent\u3002\u4E0B\u7EA7\u8BBE\u7F6E\u4E0D\u80FD\u653E\u5BBD\u4E0A\u4E00\u7EA7\u7684\u7EA6\u675F\u3002" },
                     React.createElement("div", { className: "padded detailStack" },
                         React.createElement("div", { className: "form3" }, [
                             ['descendants', '子孙并发总上限', 0, 200],
-                            ['cpu', 'CPU 并行任务', 1, 8],
+                            ...(!s.autonomous ? [['cpu', 'CPU 并行任务', 1, 8]] : []),
                             ['grace', '交互宽限（秒）', 10, 3600],
                         ].map(([k, title, min, max]) => (React.createElement(Num, { key: k, title: title, value: edit[k], set: (v) => patch(k, v), min: min, max: max, hint: '生效 ' + curr.effective[k] + ' · ' + label(inherited(k)) })))),
                         React.createElement("div", { className: "row wrap" },

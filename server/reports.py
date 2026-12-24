@@ -669,7 +669,10 @@ class Reports:
         offset = integer(a.get("offset", 0), 0, 2097152, "日志游标")
         stream = "stderr" if a.get("stream") == "stderr" else "stdout"
         p = contained(c.repo.root, "runs/" + t["id"] + "/" + stream, False)
-        content = scrub(p.read_bytes()[:1048576].decode("utf8", "replace")) if p.is_file() else ""
+        content=""
+        if p.is_file():
+            with p.open("rb") as stream:
+                content=scrub(stream.read(1048576).decode("utf8","replace"))
         end = min(len(content), offset + 2000)
         return {
             "content": content[offset:end],

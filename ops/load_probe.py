@@ -41,6 +41,8 @@ def sample(distro):
     mem[0] = ct.sizeof(mem)
     if not kernel.GlobalMemoryStatusEx(ct.byref(mem)):
         raise OSError("GlobalMemoryStatusEx")
+    if distro is None:
+        return dict(total=system+user,idle=idle,cpus=os.cpu_count(),memory=mem[1],available=mem[2])
     vhd = backing_drive(distro)
     return dict(
         total=system + user,

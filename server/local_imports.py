@@ -66,7 +66,7 @@ PRIVATE = (
     ".local.json",
     ".ovpn",
 )
-FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+FLAGS = 0 if os.name=="nt" else os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 STALE = "源文件或清单已变化，请重新预览并申请"
 
 
@@ -114,11 +114,19 @@ def normalized(value):
     require(
         not (parts[0].lower() == "users" and len(parts) < 3), "请选择具体资料目录", "SCOPE_DENIED"
     )
+    if os.name == "nt":
+        from .win_files import local, piece
+        return local(Path(drive.upper()+":/", *map(piece,parts)))
     return Path("/mnt", drive, *parts)
 
 
 @contextlib.contextmanager
 def opened(parent, name, device=None, directory=False):
+    if os.name == "nt":
+        from .win_files import opened as win_opened
+        with win_opened(parent,name,device,directory) as value:
+            yield value
+        return
     fd = os.open(name, FLAGS | (os.O_DIRECTORY if directory else 0), dir_fd=parent)
     try:
         st = os.fstat(fd)
@@ -135,6 +143,14 @@ def opened(parent, name, device=None, directory=False):
 
 @contextlib.contextmanager
 def source_fd(source):
+    if os.name=="nt":
+        with contextlib.ExitStack() as stack:
+            parent=Path(source.anchor)
+            volume=parent.stat()
+            for name in source.parts[1:]:
+                parent,info=stack.enter_context(opened(parent,name,volume.st_dev))
+            yield parent,info
+        return
     mount = Path("/mnt", source.parts[2])
     require(mount.is_mount(), "对应 Windows 盘符未挂载", "NOT_FOUND")
     with contextlib.ExitStack() as stack:
@@ -279,18 +295,23 @@ def reference_fd(row, meta):
     else:
         root = normalized(str(root / name))
     with source_fd(root) as (fd, st):
+        stamp=row.get("windows_stamps",{}).get(meta["path"],meta["version"]) if os.name=="nt" else meta["version"]
         require(
-            stat.S_ISREG(st.st_mode) and version(st) == meta["version"], STALE, "STALE_REVISION"
+            stat.S_ISREG(st.st_mode) and version(st) == stamp, STALE, "STALE_REVISION"
         )
         yield fd
-        require(version(os.fstat(fd)) == meta["version"], STALE, "STALE_REVISION")
+        require(version(os.fstat(fd)) == stamp, STALE, "STALE_REVISION")
 
 
 def block_at(fd, meta, start):
     length = min(CHUNK, meta["bytes"] - start)
     data = bytearray()
     while len(data) < length:
-        part = os.pread(fd, length - len(data), start + len(data))
+        if os.name=="nt":
+            os.lseek(fd,start+len(data),os.SEEK_SET)
+            part=os.read(fd,length-len(data))
+        else:
+            part = os.pread(fd, length - len(data), start + len(data))
         require(part, STALE, "STALE_REVISION")
         data.extend(part)
     return bytes(data)
@@ -496,7 +517,7 @@ def budget_review(hub, c, row, space):
     source = Path(row["local_source"])
     details = dict(
         mode=data.get("mode", "snapshot"),
-        source=" › ".join([source.parts[2].upper() + " 盘", *source.parts[3:]]),
+        source=" › ".join([source.drive[0]+" 盘",*source.parts[1:]] if os.name=="nt" else [source.parts[2].upper() + " 盘", *source.parts[3:]]),
         label=row["label"],
         signature=row["signature"],
         binding=row["binding"],

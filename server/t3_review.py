@@ -270,7 +270,7 @@ def format_question(c, d, hub):
                 f"纳入 {body['included']} 项，排除 {body['excluded']} 项，共 {body['bytes']:,} 字节。",
                 "前 8 项 " + serial(body["sample"]),
                 "清单指纹 " + body["signature"],
-                ("只读引用原件，校验后登记 SHA-256。" if ref else "仅复制到 WSL。")
+                ("只读引用原件，校验后登记 SHA-256。" if ref else "仅复制到研序快照。")
                 + "读取的分片可能发送给模型提供方。原文件不变，不授权实验。",
             ]
         elif kind == "activation":

@@ -16,6 +16,45 @@ $source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not $ProfilePath) { $ProfilePath = Join-Path $source 'local.json' }
 if (-not (Test-Path -LiteralPath $ProfilePath -PathType Leaf)) { throw '请先运行 install.ps1 准备本地配置。' }
 $config = Get-Content -LiteralPath $ProfilePath -Encoding UTF8 -Raw | ConvertFrom-Json
+if ($config.platform -eq 'windows') {
+    if (-not (Test-Path -LiteralPath $config.python -PathType Leaf)) { throw 'Windows Python missing' }
+    $nativeArgs = @('-B','-E','-s','-X','utf8','-m','server.win_host',$Action,'--config',[IO.Path]::GetFullPath($ProfilePath))
+    if ($Action -eq 'restore') { $nativeArgs += @('--archive',$Archive,'--sha256',$Sha256,'--destination',$Destination) }
+    Push-Location -LiteralPath $source
+    try {
+        if ($Action -in 'test','evidence') {
+            & $config.python -B -E -s -X utf8 -m tests.win_regression
+            if ($LASTEXITCODE -ne 0) { throw 'Native test failed' }
+            return
+        }
+        if ($Action -in 'play','demo','end-play') {
+            $nativeArgs[7] = if ($Action -eq 'end-play') { 'stop' } else { 'serve' }
+            $nativeArgs[9] = Join-Path $source 'native.demo.local.json'
+            $config = Get-Content -LiteralPath $nativeArgs[9] -Raw -Encoding utf8 | ConvertFrom-Json
+        }
+        if ($Action -eq 'open' -or ($nativeArgs[7] -eq 'serve' -and -not $NoBrowser)) {
+            $address = "http://localhost:$($config.port)"
+            $ready = $false
+            try { $ready = (Invoke-RestMethod -Uri "$address/health" -TimeoutSec 2).platform -eq 'windows' } catch {}
+            if (-not $ready) {
+                $entry = Join-Path $source 'ops\research.ps1'
+                $arguments = '-NoProfile -NonInteractive -File "{0}" -Action serve -NoBrowser -ProfilePath "{1}"' -f $entry,$nativeArgs[9]
+                Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WindowStyle Hidden -WorkingDirectory $source
+                for ($attempt=0;$attempt -lt 40;$attempt++) {
+                    Start-Sleep -Milliseconds 500
+                    try { $ready = (Invoke-RestMethod -Uri "$address/health" -TimeoutSec 2).platform -eq 'windows' } catch {}
+                    if ($ready) { break }
+                }
+            }
+            if (-not $ready) { throw 'Windows service did not start' }
+            Start-Process -FilePath "$address/"
+            return
+        }
+        & $config.python @nativeArgs
+        if ($LASTEXITCODE -ne 0) { throw "Windows native service failed: $LASTEXITCODE" }
+    } finally { Pop-Location }
+    return
+}
 $useLocalhost = $config.localhost -is [bool] -and $config.localhost
 if (-not $config.distro -or -not $config.root -or ($config.budget_mib -ne 'auto' -and [int]$config.budget_mib -lt 16)) { throw '发行版、数据根或容量未设置。' }
 if ($config.root -notmatch '^(/home/|~/)' -or $config.root -match '(^|/)\.\.(/|$)') { throw '数据根应位于 WSL 普通用户的主目录中。' }
@@ -41,6 +80,7 @@ try {
         if ($Action -eq 'serve') {
             if ($config.autonomous -eq $true) {
                 $launchArgs += '--autonomous'
+                if ($config.cpu_runtime) { $launchArgs += @('--cpu-runtime',[string]$config.cpu_runtime) }
                 if ($config.gpu_key -match '^[a-f0-9]{64}$') {
                     $launchArgs += @('--gpu-key', [string]$config.gpu_key)
                 }

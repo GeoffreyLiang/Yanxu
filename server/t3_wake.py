@@ -36,7 +36,7 @@ def event_message(c, job):
     i = c.get(job["idea"], "idea")
     purpose = job["purpose"]
     hint = {
-        "diagnose": "分析失败记录。按既有范围提出或提交修复。重跑前重新估算并提请批准。",
+        "diagnose": "分析失败日志，自主修复、重新估算并提交重跑。" if job.get("autonomous") else "分析失败记录。按既有范围提出或提交修复。重跑前重新估算并提请批准。",
         "analyse": "分析指标与停止条件并向研究者汇报。不得扩大批准范围。",
         "handoff": "接手前通过研序读取交接包。核对版本和在跑任务，禁止重复启动。",
         "decision": "查看最新研究决定和有效授权。技术答复不能代替批准。",

@@ -3,8 +3,9 @@
 import argparse
 import contextlib
 import csv
-import fcntl
 import os
+if os.name!="nt":
+    import fcntl
 import platform
 import shutil
 import signal
@@ -110,7 +111,7 @@ def local_call(root, verb):
         return client.recv(2048).decode()
 
 
-def serve(store, resources, port, t3_port=0, on_ready=None, localhost=False, desktop=False, autonomous=False, gpu_key=None, **runtime):
+def serve(store, resources, port, t3_port=0, on_ready=None, localhost=False, desktop=False, autonomous=False, gpu_key=None, cpu_runtime=None, **runtime):
     from .t3_runtime import service
     from .t3_bridge import Bridge
     from .t3_socket import gateway
@@ -124,6 +125,12 @@ def serve(store, resources, port, t3_port=0, on_ready=None, localhost=False, des
             localhost=localhost,
         )
         hub = srv.hub
+        if autonomous and cpu_runtime:
+            runtime_path=Path(cpu_runtime).expanduser().resolve()
+            require(runtime_path.is_relative_to(Path.home()) and runtime_path!=Path.home()
+                and (runtime_path/"bin/python3.10").is_file() and (runtime_path/"lib").is_dir(),
+                "科研 Python 环境不存在或路径不正确")
+            hub.cpu_runtime=runtime_path
         if gpu_key:
             from .gpu_live import configure
             configure(hub,gpu_key)
@@ -343,6 +350,7 @@ def main(resources):
         ],
     )
     parser.add_argument("--gpu-key")
+    parser.add_argument("--cpu-runtime")
     parser.add_argument("--autonomous",action="store_true")
     parser.add_argument("--root", type=Path)
     parser.add_argument("--test-root", type=Path)
@@ -445,7 +453,7 @@ def main(resources):
             a.t3_port,
             localhost=a.localhost,
             desktop=a.desktop,
-            autonomous=a.autonomous,gpu_key=a.gpu_key,
+            autonomous=a.autonomous,gpu_key=a.gpu_key,cpu_runtime=a.cpu_runtime,
             **({"archive": a.t3_archive} if a.t3_archive else {}),
         )
         return

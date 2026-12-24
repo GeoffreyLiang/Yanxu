@@ -1,6 +1,7 @@
 """用临时 Windows 文件和隔离 WSL 数据库验证真实工具调用路径。"""
 
 import base64
+import os
 import contextlib
 from pathlib import Path
 import secrets
@@ -25,10 +26,10 @@ class LocalImportCases:
         self.addCleanup(tmp.cleanup)
         self.source = Path(tmp.name) / "资料 甲"
         self.source.mkdir()
-        self.windows = subprocess.check_output(
+        self.windows = str(self.source) if os.name=="nt" else subprocess.check_output(
             ["wslpath", "-w", str(self.source)], text=True
         ).strip()
-        (self.source / "manifest.json").write_text("研究资料\n", encoding="utf8")
+        (self.source / "manifest.json").write_bytes("研究资料\n".encode("utf8"))
 
     def local_bind(self, i):
         key = secrets.token_hex(32)
@@ -190,7 +191,12 @@ class LocalImportCases:
     def test_T73_local_import_stdio_gateway(self):
         self.local_setup()
         path = self.s.root / "state/research.sock"
-        with t3_socket.gateway(self.h), contextlib.ExitStack() as stack:
+        if os.name=="nt":
+            from server.win_ipc import gateway
+            path=self.s.root/"state/research.pipe"
+        else:
+            gateway=t3_socket.gateway
+        with gateway(self.h), contextlib.ExitStack() as stack:
             import t3.mcp as mcp
 
             stack.enter_context(patch.object(mcp, "KEY", self.local_key))

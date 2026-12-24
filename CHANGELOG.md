@@ -1,3 +1,11 @@
+# Yanxu v0.6.0 · Windows Native
+
+- 新增 Windows 原生后台、命名管道、AppContainer 实验隔离与 Job Objects 进程回收。
+- 接入日常 Windows T3，自动创建总管与 Idea 主会话。新增 yanxu_workspace，支持本地草稿检出、差异和提交。
+- 统一审批、原始文件校验、交接和版本管理。迁移工具将旧会话文字归档。
+- CPU 按主机负载调度。GPU 支持轻量推理与评估共享、训练独占、同一 Idea 重叠时间合并计费。
+- 新的 install-windows.ps1 支持原生安装与独立试用。原 install.ps1 保留 WSL 兼容路径。详见 [Agent 安装手册](AGENT_INSTALL.md)。
+
 # Yanxu v0.5.1
 
 ## 本次更新

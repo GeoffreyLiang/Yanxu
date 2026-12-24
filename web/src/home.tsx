@@ -83,7 +83,7 @@ function InfoGPU() {
           <p>局部计数，全局未知</p>
         </div>
         <StatusLine value={s.validation_policy?.gpu_live ? "已启用" : "关闭"} label="GPU 自动训练" good={s.validation_policy?.gpu_live} />
-        <p>{s.validation_policy?.gpu_live ? "当前任务结束并释放后切换 Idea" : "未核实受管设备或运行环境"}</p>
+        <p>{s.validation_policy?.gpu_live ? (s.validation_policy.gpu_sharing ? "轻量推理和评估可共享，训练独占" : "单卡排队") : "未核实受管设备或运行环境"}</p>
       </div>
     </Panel>
   )
@@ -159,10 +159,12 @@ function Home() {
         <div className="padded detailStack">
           {(s.validation_policy.load?.scopes || []).map(x=><Pair key={x.scope} k={x.scope} v={'CPU '+x.cpu+'%　内存 '+x.memory+'%　·　各限 80%'} />)}
           {!s.validation_policy.load && <Note>正在等待主机负载采样，暂停新派发</Note>}
+          <Pair k="CPU 并发" v={(s.platform==="windows"?"Windows · ":"Ubuntu · ") + (s.validation_policy.cpu_runtime || "系统环境") + " · 全部可用核心，达到 80% 后新任务排队"} />
           <Pair k="资源规则" v="CPU 单次最长 2 小时 · 每 Idea 共 8 GPU 小时 · API 费用不限额" />
-          <Pair k="显卡执行" v={s.validation_policy.gpu_live ? s.validation_policy.gpu_name+" · 训练和推理自动排队" : s.validation_policy.gpu_missing.join("、")} />
+          <Pair k="显卡执行" v={s.validation_policy.gpu_live ? s.validation_policy.gpu_name+" · 训练、微调和续训独占" : s.validation_policy.gpu_missing.join("、")} />
+          {s.validation_policy.gpu_sharing && <Pair k="推理与评估" v={'每项 ≤ '+s.validation_policy.gpu_sharing.max_mib/1024+' GiB，最多 '+s.validation_policy.gpu_sharing.max_jobs+' 项并发 · 同一 Idea 重叠时间只扣一次'} />}
           {s.gpu_job.filter(j=>!j.simulated && j.status!=="closed").map(j=>
-            <Pair key={j.id} k={lookup(s.idea,j.idea)} v={j.status==="releasing"?"正在核实显卡释放":"占用 "+j.charged+" 秒 · "+(j.deadline?"最晚 "+date(j.deadline):"准备启动")} />)}
+            <Pair key={j.id} k={lookup(s.idea,j.idea)} v={(j.mode==="shared"?"共享":"独占")+(j.memory_mib?" · 申报 "+j.memory_mib+" MiB":"")+" · "+(j.status==="releasing"?"正在核实显卡释放":"运行 "+j.charged+" 秒 · "+(j.deadline?"最晚 "+date(j.deadline):"准备启动"))} />)}
           {!!s.notifications.length && <h3>通知 · 无需审批</h3>}
           {[...s.notifications].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,6).map(n=><Pair key={n.id} k={lookup(s.idea,n.idea)||'项目'} v={n.message} />)}
           <Data title="阶段记录、预算变更与交付" data={[...s.validation,...s.allocation,...s.notifications]} />

@@ -42,6 +42,8 @@ def windows_counters():
 
 
 def host_disk():
+    if os.name=="nt":
+        return {}
     if "microsoft" not in Path("/proc/sys/kernel/osrelease").read_text().lower():
         return {}
     try:
@@ -60,6 +62,14 @@ def host_disk():
 
 def available(root, limit, used, reserve, host):
     require(type(reserve) is int and reserve >= 0, "磁盘保留量无效")
+    if os.name=="nt":
+        import shutil
+        free=shutil.disk_usage(root).free
+        remaining=free-reserve
+        if limit is not None:
+            remaining=min(remaining,limit-used)
+        return dict(limit=limit,remaining=max(0,remaining),windows_drive=Path(root).drive,
+                    windows_free=free,wsl_free=None,reserve=reserve)
     fs = os.statvfs(root)
     free = fs.f_bavail * fs.f_frsize
     windows = host.get("disk_free")

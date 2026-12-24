@@ -72,6 +72,8 @@ def local_paths(store, resources, pid, key):
     distro = os.environ.get("WSL_DISTRO_NAME")
 
     def windows(path):
+        if os.name=="nt":
+            return str(path)
         parts = path.parts
         if len(parts) >= 3 and parts[1] == "mnt" and re.fullmatch("[a-z]", parts[2]):
             return parts[2].upper() + ":\\" + "\\".join(parts[3:])
@@ -120,6 +122,8 @@ class Reconstructions:
         result = dict(row, remaining=space["remaining"])
         if c.auth["role"] == "human":
             result["local"] = local_paths(c.store, self.resources, c.pid, key)
+        elif os.name=="nt":
+            result["windows_output"]=str(c.store.root/row["path"])
         elif c.store.root.is_relative_to(Path.home()):
             result["home_relative_output"] = (
                 (c.store.root / row["path"]).relative_to(Path.home()).as_posix()
@@ -328,6 +332,8 @@ class Reconstructions:
                 row = c.get(item["id"], "reconstruction")
                 manifest = c.get(row["manifest"], "reconstruction_manifest")
                 require(manifest["version"] == row["id"], "清单不属于本版")
+                if os.name=="nt" and row.get("windows_stamps"):
+                    item=dict(item,windows_stamps=row["windows_stamps"])
                 versions.append((item, manifest["files"]))
 
         def before_delete():

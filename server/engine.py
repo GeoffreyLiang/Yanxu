@@ -1,12 +1,13 @@
 """唯一业务入口。网络通道完成认证，命令体不接受身份或授权声明。"""
 
 import json
+import os
 import re
 import threading
 import time
 from pathlib import Path
 
-from . import __version__, kb, pool, autonomy
+from . import __version__, kb, pool, autonomy, gpu_live
 from .dispatch import Dispatch, expires
 from .gitstore import ident
 from .ideas import Ideas, field
@@ -145,7 +146,7 @@ def authenticate_agent(store, key, thread):
 
 
 def public_row(row):
-    return {k: v for k, v in row.items() if k not in ("lease", "marker", "password", "access_once")}
+    return {k: v for k, v in row.items() if k not in ("lease", "marker", "password", "access_once", "cohort", "windows_stamps")}
 
 
 def actor_check(c, action, a):
@@ -287,17 +288,19 @@ class Hub(autonomy.Validation, Reconstructions, Reviews, Meter, Ideas, Policies,
         self.load = None
         self.store = store
         self.resources = Path(resources)
-        self.worker_file = self.resources / "server/worker.py"
+        self.worker_file = self.resources / ("server/win_worker.py" if os.name=="nt" else "server/worker.py")
         self.models = {}
         self.agent_adapter = None
         self.gpu_enforced = False  # legacy probe adapter stays disabled
         self.gpu_profile=None
+        self.gpu_sharing = gpu_live.SHARING.copy()
         self.gpu_reason="GPU 运行环境尚未通过验收"
         self.probe_adapter = None
         self.t3 = None
         self.phone = None
         self.require_t3 = False
         self.cpu_isolated = isolated
+        self.cpu_runtime = None
         self.processes = {}
         self.knowledge = kb
         self.health = {
@@ -568,11 +571,14 @@ class Hub(autonomy.Validation, Reconstructions, Reviews, Meter, Ideas, Policies,
                 "now": time.time(),
                 "actions": self.role_actions,
                 "version": __version__,
+                "platform": "windows" if os.name=="nt" else "linux",
                 "autonomous": getattr(self.store,"autonomous",False),
-                "validation_policy": dict(cpu=80,memory=80,timeout=7200,gpu_hours=8,disk_gb=100,
+                "validation_policy": dict(cpu_runtime=self.cpu_runtime.name if self.cpu_runtime else "system",
+                    cpu_concurrency="load" if getattr(self.store,"autonomous",False) else "slots",cpu=80,memory=80,timeout=7200,gpu_hours=8,disk_gb=100,
                     api_unlimited=True,daily_cost_limit=None,stage_cost_limit=None,
                     gpu_live=bool(self.gpu_profile),gpu_missing=[] if self.gpu_profile else [self.gpu_reason],
                     gpu_name=self.gpu_profile["name"] if self.gpu_profile else None,
+                    gpu_sharing=self.gpu_sharing if self.gpu_profile else None,
                     disk=disk,load=self.load),
                 "mobile": self.phone.public() if self.phone else {"available": False},
                 "t3": {

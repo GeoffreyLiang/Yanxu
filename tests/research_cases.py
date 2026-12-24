@@ -234,7 +234,7 @@ class V02:
 
     def test_T26_sparse_and_changed_commit(self):
         _, v, _, d = self.group()
-        v = self.save(v, {"aux.py": "pass\n"})
+        v = self.save(v, {"helper_aux.py": "pass\n"})
         self.expect("STALE_REVISION", lambda: self.dec(d))
         a = demo.fixture_round(v)
         a.update(

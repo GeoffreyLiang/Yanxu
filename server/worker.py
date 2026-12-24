@@ -4,7 +4,8 @@ import contextlib
 import datetime as dt
 import json
 import os
-import resource
+if os.name!="nt":
+    import resource
 import signal
 import sys
 import subprocess
@@ -27,10 +28,21 @@ def read(path):
 
 
 def boot():
+    if os.name=="nt":
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters") as k:
+            return str(winreg.QueryValueEx(k,"BootId")[0])
     return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 
 
 def process(pid):
+    if os.name=="nt":
+        import psutil
+        try:
+            p=psutil.Process(pid)
+            return dict(pid=pid,group=pid,start=p.create_time(),boot=boot(),state=p.status())
+        except psutil.Error as e:
+            raise ProcessLookupError(pid) from e
     raw = Path("/proc", str(pid), "stat").read_text()
     s = raw.rsplit(")", 1)[1].split()
     return {"pid": pid, "group": int(s[2]), "start": s[19], "boot": boot(), "state": s[0]}
@@ -41,13 +53,39 @@ def owned(record, marker):
         p = process(record["pid"])
         if p["state"] == "Z" or any(record[k] != p[k] for k in ("pid", "start", "boot", "group")):
             return False
+        if os.name=="nt":
+            import psutil
+            try:
+                return psutil.Process(p["pid"]).environ().get("RESEARCH_JOB")==marker
+            except psutil.Error:
+                return False
         environ = Path("/proc", str(p["pid"]), "environ").read_bytes().split(b"\0")
         return ("RESEARCH_JOB=" + marker).encode() in environ
     except (OSError, KeyError, ValueError, IndexError):
         return False
 
 
-def sandbox(root, args, timeout, slots=(), inputs=()):
+def sandbox(root, args, timeout, slots=(), inputs=(), *, host_cpu=None):
+    if host_cpu is not None:
+        # Use the host scheduler and affinity. Namespaces only restrict files, devices and network.
+        base=sandbox(root,args,timeout,slots,inputs)
+        cmd=base[:base.index("--")]
+        cmd[cmd.index("--size")+1]=str(10<<30)
+        cmd.extend(["--size",str(1<<30),"--tmpfs","/dev/shm","--setenv","HOME","/tmp"])
+        python="/usr/bin/python3"
+        if host_cpu.get("prefix"):
+            prefix=Path(host_cpu["prefix"])
+            exe=prefix/"bin/python3.10"
+            if not exe.is_file() or not exe.resolve().is_relative_to(prefix) or (prefix/"lib").is_symlink():
+                raise ValueError("invalid scientific runtime")
+            python="/opt/research/bin/python3.10"
+            cmd.extend(["--ro-bind",str(prefix/"lib"),"/opt/research/lib",
+                        "--ro-bind",str(exe),python,
+                        "--setenv","LD_LIBRARY_PATH","/opt/research/lib",
+                        "--setenv","PATH","/opt/research/bin:/usr/bin:/bin"])
+        # Wall time is enforced by guard(). No cumulative CPU-time or virtual-address cap.
+        return cmd+["--","/usr/bin/prlimit","--core=0","--fsize="+str(host_cpu["file_bytes"]),
+                    "--",python,"-B","-s",*args]
     # 只有获批的文件描述符可以写入宿主。模型看不到宿主路径或同组其他版本。
     outputs = []
     if slots:
@@ -246,7 +284,7 @@ def guard(folder):
                 run(folder,job,result,owner,slots,inputs,out,err,stop_reason)
                 return
             child = subprocess.Popen(
-                sandbox(folder / "src", job["args"], job["timeout"], slots, inputs),
+                sandbox(folder / "src", job["args"], job["timeout"], slots, inputs,host_cpu=job.get("host_cpu")),
                 pass_fds=tuple(fd for _, fd in slots)
                 + tuple(fd for _, _, files in inputs for _, fd in files),
                 stdin=subprocess.DEVNULL,

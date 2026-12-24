@@ -9,6 +9,7 @@ import datetime as dt
 import hmac
 import json
 import os
+import sys
 from pathlib import Path
 import re
 import subprocess
@@ -23,7 +24,6 @@ from .storage import now, secure_hash
 from .t3_bridge import T3, Bridge, Offline
 
 BASE = Path(__file__).resolve().parents[1]
-
 DAILY = Path.home() / "research-hub"
 TESTS = Path.home() / "research-hub-tests"
 
@@ -45,11 +45,14 @@ def mobile_id(env, row):
 def win(op, data=None, test=None, timeout=35):
     # 不传 Shell 字符串，申请正文仅通过管道到本地 Windows 适配器。
     try:
-        path = subprocess.check_output(
+        path = str(BASE / "ops/phone_host.py") if os.name=="nt" else subprocess.check_output(
             ["wslpath", "-w", str(BASE / "ops/phone_host.py")], text=True
         ).strip()
-        profile = json.loads((BASE / "local.json").read_text(encoding="utf-8-sig"))
-        python = profile.get("windows_python") or "python.exe"
+        if os.name=="nt":
+            python=sys.executable
+        else:
+            profile=json.loads((BASE / "local.json").read_text(encoding="utf-8-sig"))
+            python=profile.get("windows_python") or "python.exe"
         cmd = [python, "-I", "-B", "-X", "utf8", path, op]
         if test:
             cmd += ["--test", test]
@@ -73,7 +76,8 @@ def win(op, data=None, test=None, timeout=35):
 def save(path, config):
     tmp = path.with_suffix(".tmp")
     with tmp.open("w", encoding="utf8") as f:
-        os.fchmod(f.fileno(), 0o600)
+        if os.name!="nt":
+            os.fchmod(f.fileno(), 0o600)
         f.write(serial(config))
         f.flush()
         os.fsync(f.fileno())
@@ -81,8 +85,12 @@ def save(path, config):
 
 
 def initialize(root, test=None):
+    daily=DAILY
+    if os.name=="nt":
+        from .win_host import daily_root
+        daily=daily_root()
     require(
-        (root == DAILY and not test)
+        (not test and root==daily)
         or (
             test
             and root.parent == TESTS
@@ -125,6 +133,7 @@ class Desktop(T3):
         self.env_id = self.cfg["env"]
         self.candidate = None
         self.checked = 0
+        self.native = False
         self.online = False
         self.valid = False
         self.connect = False
@@ -215,9 +224,10 @@ class Phone(Bridge):
         if not path.is_file() or path.is_symlink():
             return None
         allow_test = root.parent == TESTS and root.name.startswith("v03-")
-        if root != DAILY and not allow_test:
+        if root != DAILY and not allow_test and not (os.name=="nt" and getattr(hub.store,"native_daily",False)):
             return None
         remote = Desktop(path)
+        remote.native = bool(getattr(hub.t3,"native",False))
         require(bool(remote.test) == allow_test, "不可将演练、验收和正式环境交叉连接")
         return cls(hub, remote)
 
@@ -292,6 +302,9 @@ class Phone(Bridge):
 
     def repair(self):
         from .reviews import delivery
+        if getattr(self.hub.t3,"native",False):
+            self.repaired=True
+            return
 
         with self.hub.store.tx(True) as db:
             for (pid,) in db.execute("SELECT id FROM projects").fetchall():
@@ -521,7 +534,7 @@ class Phone(Bridge):
                     )
                 report.append("  \n".join(progress))
                 names = {i["id"]: plain(i["name"], 38) for i in ideas}
-                deliveries = {x["decision"]: x for x in c.items(self.delivery_kind)}
+                deliveries = {x["decision"]: x for x in c.items("delivery" if getattr(self.hub.t3,"native",False) else self.delivery_kind)}
                 for d in c.items("decision", status="pending"):
                     if d["expires"] <= time.time():
                         continue
@@ -600,7 +613,7 @@ class Phone(Bridge):
                 if self.enabled and self.t3.valid:
                     disabled_written = False
                     try:
-                        if not self.repaired or self.pending():
+                        if not getattr(self.hub.t3,"native",False) and (not self.repaired or self.pending()):
                             self.poll()
                         self.receipt()
                     finally:

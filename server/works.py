@@ -2,6 +2,7 @@
 
 import ast
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -134,19 +135,23 @@ def compose_plan(repo, base, items, fixture):
     return data, conflicts, seen
 
 
-def standalone_check(path):
+def standalone_check(path,runtime=None):
     started = time.monotonic()
-    cmd = sandbox(path, ["verify.py"], 18)
-    cmd.insert(-1, "-I")
     try:
-        done = subprocess.run(
-            cmd,
-            timeout=24,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
-            cwd=path,
-        )
+        if os.name=="nt":
+            from .win_host import classic_verify
+            done=classic_verify(path,runtime)
+        else:
+            cmd = sandbox(path, ["verify.py"], 18)
+            cmd.insert(-1, "-I")
+            done = subprocess.run(
+                cmd,
+                timeout=24,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+                cwd=path,
+            )
     except subprocess.TimeoutExpired:
         return {"status": "failed", "reason": "核验超时", "exit": None}
     elapsed = round(time.monotonic() - started, 4)
@@ -446,7 +451,7 @@ class Works:
             with tempfile.TemporaryDirectory(dir=repo.root / "runs") as scratch:
                 clean = Path(scratch) / "fresh"
                 shutil.copytree(path, clean)
-                receipt = standalone_check(clean)
+                receipt = standalone_check(clean,self.cpu_runtime)
             repo.verify_original(project.get("manifest"))
             require(
                 receipt.get("status") != "runnable" or receipt.get("commit") == head,

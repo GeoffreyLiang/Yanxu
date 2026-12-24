@@ -33,7 +33,7 @@ def handle(method, params, path):
         return {
             "protocolVersion": 1,
             "agentCapabilities": {"loadSession": True, "promptCapabilities": {}},
-            "agentInfo": {"name": "yanxu-center", "version": "0.5.1"},
+            "agentInfo": {"name": "yanxu-center", "version": "0.6.0"},
             "authMethods": [],
         }
     if method in ("session/new", "session/load", "session/resume"):
@@ -74,7 +74,7 @@ def handle(method, params, path):
 
 if __name__ == "__main__":
     if "--version" in sys.argv:
-        print("0.5.1")
+        print("0.6.0")
         sys.exit(0)
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")

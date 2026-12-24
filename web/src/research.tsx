@@ -99,6 +99,11 @@ function DesktopConversations() {
       action={<DesktopLink label="与科研总管对话" />}
     >
       {desktop.error && <Note tone="warn">{desktop.error}</Note>}
+      {desktop.workspace && <div className="padded">
+        <div className="between"><b>Windows 项目工作区</b><Copy text={desktop.workspace} /></div>
+        <Code data={desktop.workspace} />
+        <small>总管和各 Idea 使用独立子目录。已迁移会话的文字记录在对应目录的「历史对话.md」。</small>
+      </div>}
       {!desktop.paired && <Note>尚未核实桌面审批身份。可使用已配对的网页或手机审批。</Note>}
       {items.length ? (
         <div className="yxThreads">
@@ -275,7 +280,7 @@ function Inbox() {
                 good={s.t3.online}
               />
               <p>
-                {s.t3.desktop?.paired && '在桌面端选择「研序科研」环境。'}
+                {s.t3.desktop?.paired && (s.t3.native?'在日常 Windows T3 打开「研序 · 科研中心」。':'在桌面端选择「研序科研」环境。')}
                 打开 T3 的命令面板，选择 <b>Open workflows</b>，在 <b>Needs you</b> 集中处理申请。
               </p>
               <p>只批准部分候选时，选择指定编号，在理由框填入 1,3 等编号，然后按 Ctrl + Enter。</p>
@@ -331,7 +336,7 @@ function Decide({ d }: any) {
           <Pair k="纳入范围" v={item.details.included + ' 个文件 · ' + item.details.bytes + ' 字节'} />
           {item.import_info.path && (
             <Pair
-              k={item.import_info.path.startsWith('ref:') ? '只读引用' : 'WSL 快照'}
+              k={item.import_info.path.startsWith('ref:') ? '只读引用' : '本地快照'}
               v={<code>{item.import_info.path}</code>}
             />
           )}
@@ -443,7 +448,7 @@ function Connect({ i = null, v = null }: any) {
         </>
       )}
       <p>
-        {s.t3.desktop
+        {s.t3.native?'需要换绑时，在 Windows 日常 T3 中打开目标会话。':s.t3.desktop
           ? '需要换绑时，在 T3 的「研序科研」环境中打开目标会话。'
           : '在专用 T3 网页新建或打开目标会话。'}
         复制以下指令，核对申请 ID 和配对码后再批准。
@@ -675,10 +680,10 @@ function StorageReadout({disk}: any) {
     <Pair k="每个 Idea 初始计划" v="100 GB · 按需追加" />
     <Pair k="项目和测试共用" v={disk.limit == null ? "按实际空间分配" : gib(disk.limit)} />
     {disk.windows_drive && <Pair k={disk.windows_drive+' 所在盘空闲'} v={gib(disk.windows_free)} />}
-    <Pair k="WSL 文件系统空闲" v={gib(disk.wsl_free)} />
+    {disk.wsl_free!=null && <Pair k="WSL 文件系统空闲" v={gib(disk.wsl_free)} />}
     <Pair k="保留空间" v={gib(disk.reserve)} />
     <Pair k="当前可新增" v={gib(disk.remaining)} />
-    <small>WSL 位于 Windows 磁盘内，两处空闲空间不能相加。</small>
+    {disk.wsl_free!=null && <small>WSL 位于 Windows 磁盘内，两处空闲空间不能相加。</small>}
   </>
 }
 function ResearchCompute() {
@@ -796,7 +801,7 @@ function ResearchCompute() {
               <Note>
                 {sim
                   ? '演练使用手工测量样本，只用于核对计费和估算。'
-                  : s.validation_policy?.gpu_live ? '已开启单卡训练、推理和评估。排队不扣时。额度用尽后须核对续训证据。' : '当前环境未开通 GPU 执行。'}
+                  : s.validation_policy?.gpu_live ? '排队不扣时。任务记录显示各自时长，同一 Idea 在同卡上的重叠时间仅扣一次。额度用尽后须核对续训证据。' : '当前环境未开通 GPU 执行。'}
               </Note>
             </div>
           </Panel>

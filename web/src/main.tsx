@@ -282,7 +282,7 @@ function App() {
                 {offline ? '正在重连' : '本机服务在线'}
                 <Icon name="right" size={14} />
               </div>
-              <small>WSL · {s.health.cpu ? 'CPU 隔离可用' : '执行能力受限'}</small>
+              <small>{s.platform==='windows'?'Windows':'WSL'} · {s.health.cpu ? 'CPU 隔离可用' : '执行能力受限'}</small>
             </button>
             <button className="asideBtn" onClick={() => open(<ProjectPicker />)}>
               <Icon name="plus" />
@@ -624,7 +624,7 @@ function SystemHealth() {
       <Pair k="未知占用" v={s.resources.unknown + ' 路'} />
       <Pair k="CPU" v={h.cpu ? '隔离检查通过' : '不可用'} />
       <Pair k="GPU" v={h.gpu?.name || '未知'} />
-      <Pair k="自动训练" v={s.validation_policy?.gpu_live ? "已启用 · 单卡串行" : "关闭 · 未核实受管设备"} />
+      <Pair k="GPU 调度" v={s.validation_policy?.gpu_live ? (s.validation_policy.gpu_sharing ? "训练独占 · 轻量推理与评估可共享" : "单卡排队") : "关闭 · 未核实受管设备"} />
       <Pair k="个人知识库" v={h.knowledge?.state || '未刷新'} />
       <Pair k="监测于" v={date(h.updated, true)} />
       <Note>

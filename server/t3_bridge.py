@@ -81,7 +81,8 @@ class T3:
     def _save(self):
         tmp = self.pins.with_suffix(".tmp")
         with tmp.open("w") as f:
-            os.fchmod(f.fileno(), 0o600)
+            if os.name!="nt":
+                os.fchmod(f.fileno(), 0o600)
             json.dump(self.trusted, f)
         tmp.replace(self.pins)
 

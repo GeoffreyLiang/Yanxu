@@ -171,7 +171,7 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }: any)
       <FieldInput
         title="环境与依赖"
         {...b('environment')}
-        hint="隔离 CPU 使用 Python 标准库，仅挂载本轮指定的只读文件，不开放整盘、网络或 GPU。"
+        hint={s.autonomous ? (s.platform==='windows'?'Windows 原生科研环境 · 输入只读，每次实验独立运行。':'CPU 使用 Ubuntu 科研环境，保留原件只读、文件和 GPU 隔离。') : "仅挂载本轮指定的只读文件。"}
       />
       <FieldInput
         title="入口与固定参数 · JSON 数组"
@@ -184,7 +184,7 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }: any)
           {...b('output_files')}
           area={2}
           placeholder="metrics.csv"
-          hint="写入 YANXU_OUTPUT_DIR 中列出的文件，每次运行独立保存。最多 32 个，每个 1 MiB。与重建评价文件二选一。"
+          hint="写入 YANXU_OUTPUT_DIR 中列出的文件，每次运行独立保存。自主 CPU 单文件最高 10 GiB，受剩余磁盘空间限制。与重建评价文件二选一。"
         />
       )}
       {f.device === 'cpu' && s.reconstruction && !f.output_files && (
@@ -193,7 +193,7 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }: any)
           {...b('evaluation_files')}
           area={2}
           placeholder={'scene.ply\ndepth.png'}
-          hint="只填写本轮生成的点云、网格或图片。入口写入 YANXU_OUTPUT_DIR 下列出的文件。最多 32 个，每个 1 MiB。较大输出请在「重建结果」中使用本机模型。"
+          hint="只填写本轮生成的点云、网格或图片。入口写入 YANXU_OUTPUT_DIR 下列出的文件。自主 CPU 单文件最高 10 GiB。"
         />
       )}
       <FieldInput
@@ -225,6 +225,11 @@ function RoundForm({ v, retry = null, prior = null, evaluationFiles = [] }: any)
       {f.device === 'gpu' && (
         <>
           {s.validation_policy?.gpu_live ? <Note>单卡受管 GPU。提交后自动排队，脚本须使用 CUDA。检查点请主动保存到 YANXU_CHECKPOINT。</Note> : <Note tone="warn">未核实设备和运行环境，仅生成预算记录。</Note>}
+          {s.validation_policy?.gpu_sharing && <Note>
+            {['inference','evaluation'].includes(f.purpose) && f.memory_mib > 0 && f.memory_mib <= s.validation_policy.gpu_sharing.max_mib
+              ? '可共享显卡，最多 '+s.validation_policy.gpu_sharing.max_jobs+' 项并发。显存不足或独占任务在前时排队。'
+              : '此任务独占显卡。只有申报显存不超过 '+s.validation_policy.gpu_sharing.max_mib+' MiB 的推理或评估可共享。'}
+          </Note>}
           <div className="form2">
             <Pair k="指定设备" v={s.validation_policy?.gpu_name || "未准入"} />
             <Num title="检查点上限 MiB" {...b("checkpoint_mib")} min={1} max={4096} />
@@ -527,7 +532,7 @@ function Runs() {
           <Panel title="授权状态">
             <div className="padded detailStack">
               {s.autonomous ? <Pair k="执行模式" v="方向内自主调度" /> : <Pair k="交互宽限" v={s.policy.effective.grace + ' 秒'} />}
-              <Pair k="CPU 并行" v={s.policy.effective.cpu} />
+              <Pair k="CPU 并行" v={s.autonomous ? "不设任务数上限 · CPU 达到 80% 排队" : s.policy.effective.cpu} />
               <Pair k="活跃 Agent" v={s.run.filter(active).length} />
               <Pair k="受管 GPU 作业" v={s.task.filter((t) => t.device === 'gpu' && active(t)).length} />
               <B onClick={() => go('tune')} icon="tune">

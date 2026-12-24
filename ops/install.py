@@ -223,7 +223,7 @@ def main():
     if path.exists():
         cfg = json.loads(path.read_text(encoding="utf-8-sig"))
         require(
-            cfg.get("installer") in ("0.0.2", __version__) and cfg.get("distro") == options["distro"],
+            cfg.get("installer") in ("0.0.2", "0.5.1", __version__) and cfg.get("distro") == options["distro"],
             "已有不同安装配置，未修改。请核对 local.json",
         )
     else:
@@ -240,7 +240,7 @@ def main():
             desktop=True,
         )
     original=path.read_bytes() if path.exists() else None
-    upgrade=cfg.get("installer")=="0.0.2"
+    upgrade=cfg.get("installer") in ("0.0.2","0.5.1")
     running = prepare(cfg, options)
     if upgrade and not options["check"]:
         require(not running,"Stop the existing Yanxu service before upgrading")
@@ -249,7 +249,7 @@ def main():
         cfg.setdefault("autonomous",False)
         cfg.setdefault("gpu_runtime","")
         cfg.setdefault("reserve_mib",2048)
-        backup=BASE/"before-v0.5.1.local.json"
+        backup=BASE/"before-v0.6.0.local.json"
         with backup.open("xb") as fp:
             fp.write(original)
         (BASE/"outputs").mkdir(exist_ok=True)

@@ -166,7 +166,7 @@ class Ideas:
         from .reviews import delivery
 
         delivery(c, decision)
-        if self.phone and self.phone.enabled:
+        if self.phone and self.phone.enabled and not getattr(self.t3,"native",False):
             delivery(c, decision, kind="phone_delivery")
         return decision
 

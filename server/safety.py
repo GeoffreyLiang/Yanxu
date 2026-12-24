@@ -131,6 +131,7 @@ def relative_file(name):
         or any(
             p in ("", ".", "..")
             or p.casefold() == ".git"
+            or (os.name=="nt" and os.path.isreserved(p))
             or p.endswith((".", " "))
             or len(p.encode()) > 220
             or p.startswith("-")
@@ -149,7 +150,7 @@ def contained(root, name, must_exist=True):
     here = base
     for part in path.relative_to(base).parts:
         here = here / part
-        if here.is_symlink():
+        if here.is_symlink() or (os.name=="nt" and here.is_junction()):
             raise ValueError("不允许符号链接")
     result = path.resolve(strict=must_exist)
     if not result.is_relative_to(base) or result == base:
@@ -206,7 +207,11 @@ def digest_file(path):
 
 
 def read_regular(path, limit=2 * 1024 * 1024):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if os.name=="nt":
+        from .win_files import regular
+        fd=regular(path)
+    else:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as f:
         st = os.fstat(f.fileno())
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > limit:
@@ -240,7 +245,7 @@ def preview(root, size_limit=64 * 1024 * 1024):
             rel = p.relative_to(root).as_posix()
             st = p.lstat()
             why = ""
-            if stat.S_ISLNK(st.st_mode):
+            if stat.S_ISLNK(st.st_mode) or (os.name=="nt" and st.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                 why = "符号链接或外链"
             elif item in skip_parts:
                 why = "版本库、缓存或环境目录"
